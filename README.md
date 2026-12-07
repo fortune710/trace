@@ -77,6 +77,9 @@ with Ctrl-C.
 The example contains local defaults; replace passwords and empty required keys.
 URLs with Docker hostnames below are for containers, not the browser. Use
 URL-safe passwords or percent-encode special characters in URL credentials.
+`TRACE_INTERNAL_PASSWORD` must itself be URL-safe (for example, letters,
+digits, `-`, and `_`): Compose inserts it directly into worker database URLs,
+so encoding `INTERNAL_DATABASE_URL` alone does not fix those URLs.
 
 | Variables | Local value, format, and source |
 | --- | --- |
@@ -92,7 +95,7 @@ URL-safe passwords or percent-encode special characters in URL credentials.
 | `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, `AUTH_JWT_KID` | Non-empty issuer, audience, and active key identifier; use the example's local values. `AUTH_JWT_VERIFICATION_KEYS` is a JSON map, normally `{}` until key rotation. |
 | `AUTH_CREDENTIAL_ENCRYPTION_PROVIDER` | `vault` for the supplied Compose stack, or `local` for local encryption. With `local`, set a separate 32-byte base64url `AUTH_CREDENTIAL_ENCRYPTION_KEY`; rotation settings are in the example. |
 | `AUTH_VAULT_ADDR`, `AUTH_VAULT_TRANSIT_MOUNT`, `AUTH_VAULT_TRANSIT_KEY`, `AUTH_VAULT_EMAIL_TRANSIT_KEY` | Keep the example's Vault address and key names for the bundled Vault bootstrap. Timeout and renewal settings are in `.env.example`. |
-| `AUTH_EMAIL_FROM`, `AUTH_EMAIL_MAX_RETRIES`, `AUTH_EMAIL_RETRY_DELAYS_SECONDS` | Local sender and retry policy. The JSON list must contain exactly `AUTH_EMAIL_MAX_RETRIES` positive delays (at most 86400 seconds each). |
+| `AUTH_EMAIL_FROM`, `AUTH_EMAIL_MAX_RETRIES`, `AUTH_EMAIL_RETRY_DELAYS_SECONDS` | Local sender and retry policy. The retry count must currently be `3`, and the JSON list must contain exactly three positive delays (at most 86400 seconds each). |
 | `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET`, `AUTH_GITHUB_REDIRECT_URI` | Optional for GitHub OAuth. Create a GitHub OAuth app and use its client ID and secret; register the exact callback URL shown in the example. |
 | `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET`, `AUTH_GOOGLE_REDIRECT_URI` | Optional for Google OAuth. Create a Google Cloud OAuth client and register the exact callback URL shown in the example. |
 | `TAVILY_API_KEY` | Optional; obtain a key from Tavily to enable public-web research. |
