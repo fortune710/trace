@@ -33,21 +33,94 @@ On a high level, Trace will operate with the client-server model, with the serve
 Docker Compose runs the FastAPI backend, email worker, review-dispatch worker,
 PostgreSQL, Redis, RabbitMQ, Mailpit, and a local Vault Transit service.
 
-1. Copy `.env.example` to `.env`.
-2. Replace `POSTGRES_PASSWORD` and `TRACE_APP_PASSWORD`, then update `MIGRATION_DATABASE_URL` and `DATABASE_URL`. Set `RABBITMQ_PASSWORD`. The example derives `AUTH_RABBITMQ_URL` and `REVIEW_RABBITMQ_URL` from the RabbitMQ credentials, so use URL-safe values.
-3. Generate a different 32-byte base64url value for each required `AUTH_*_KEY`. Set a development-only value for `VAULT_DEV_ROOT_TOKEN_ID`.
-4. Add the GitHub and Google client credentials when you want to test OAuth.
-   Set `TAVILY_API_KEY` to enable public-web research for review agents.
-   For the skills.sh catalog in production, set GitHub Actions secrets
-   `SKILLS_SH_PROXY_URL` and `SKILLS_SH_PROXY_SECRET` (optional locally via
-   `VERCEL_OIDC_TOKEN` from `vercel env pull`).
-5. Start the stack and wait for each health check:
+Install Docker with Compose, [Bun](https://bun.sh/), and Python 3 (for generating
+secrets). Start Docker, then from the repository root:
+
+1. Copy `.env.example` to `.env` and `frontend/.env.example` to
+   `frontend/.env.local`. Configure them using the tables below; keep both files
+   private and never commit real secrets.
+
+   ```bash
+   cp .env.example .env
+   cp frontend/.env.example frontend/.env.local
+   ```
+2. Generate a separate value for each of `AUTH_JWT_PRIVATE_KEY`,
+   `AUTH_TOKEN_HASH_KEY`, `AUTH_CSRF_HMAC_KEY`, and `AUTH_AUDIT_HASH_KEY`:
+
+   ```bash
+   python3 -c 'import secrets; print(secrets.token_urlsafe(32))'
+   ```
+
+   Run the command four times and put one result in each field. Also generate a
+   distinct development-only `VAULT_DEV_ROOT_TOKEN_ID`.
+3. Start the backend and dependencies. Compose runs the migration service before
+   starting the backend; the API itself does not apply migrations:
 
    ```bash
    docker compose up --build --wait
    ```
 
-6. Open the FastAPI health endpoint at [http://localhost:8000/health](http://localhost:8000/health) and the Mailpit inbox at [http://localhost:8025](http://localhost:8025).
+4. In a second terminal start the frontend:
+
+   ```bash
+   cd frontend
+   bun install --frozen-lockfile
+   bun run dev
+   ```
+
+Open [Trace](http://localhost:5173), the [API health endpoint](http://localhost:8000/health),
+or [Mailpit](http://localhost:8025) to view local verification emails. Stop Vite
+with Ctrl-C.
+
+### Backend environment (`.env`)
+
+The example contains local defaults; replace passwords and empty required keys.
+URLs with Docker hostnames below are for containers, not the browser. Use
+URL-safe passwords or percent-encode special characters in URL credentials.
+`TRACE_INTERNAL_PASSWORD` must itself be URL-safe (for example, letters,
+digits, `-`, and `_`): Compose inserts it directly into worker database URLs,
+so encoding `INTERNAL_DATABASE_URL` alone does not fix those URLs.
+
+| Variables | Local value, format, and source |
+| --- | --- |
+| `POSTGRES_PASSWORD`, `TRACE_APP_PASSWORD`, `TRACE_INTERNAL_PASSWORD`, `TRACE_CREDENTIAL_MAINTENANCE_PASSWORD` | Choose distinct local passwords. The four URLs below must use the corresponding password. Existing database volumes retain their initial passwords. |
+| `MIGRATION_DATABASE_URL`, `DATABASE_URL`, `INTERNAL_DATABASE_URL`, `MAINTENANCE_DATABASE_URL` | PostgreSQL URLs for `trace`, `trace_app`, `trace_internal`, and `trace_credential_maintenance` respectively, at `postgres:5432/trace`. Match each password to the corresponding variable above. |
+| `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | Choose local credentials. The example interpolates them into both `AUTH_RABBITMQ_URL` and `REVIEW_RABBITMQ_URL`; if overriding either URL, its credentials must match. |
+| `REDIS_URL`, `SMTP_HOST`, `SMTP_PORT` | Keep `redis://redis:6379/0`, `mailpit`, and `1025` for the bundled services. |
+| `AUTH_JWT_PRIVATE_KEY`, `AUTH_TOKEN_HASH_KEY`, `AUTH_CSRF_HMAC_KEY`, `AUTH_AUDIT_HASH_KEY` | Required distinct base64url-encoded 32-byte values generated above. The JWT key is an Ed25519 private seed. |
+| `VAULT_DEV_ROOT_TOKEN_ID` | A unique local-only secret generated above; Compose bootstraps the backend's restricted Vault token from it. |
+| `AUTH_ENVIRONMENT`, `AUTH_COOKIE_SECURE`, `AUTH_COOKIE_SAME_SITE` | Use `development`, `false`, `lax` locally. Environments: `development`, `test`, `production`; SameSite: `lax`, `strict`, `none`. `none` requires secure cookies. |
+| `AUTH_ALLOWED_ORIGINS`, `AUTH_FRONTEND_URL` | JSON origin list and URL; defaults in the example both use `http://localhost:5173`. They must match the actual browser frontend origin, including scheme and port. |
+| `AUTH_DESKTOP_ALLOWED_ORIGINS` | JSON list of permitted desktop origins; retain the example for Tauri development. Wildcards are not allowed. |
+| `AUTH_JWT_ISSUER`, `AUTH_JWT_AUDIENCE`, `AUTH_JWT_KID` | Non-empty issuer, audience, and active key identifier; use the example's local values. `AUTH_JWT_VERIFICATION_KEYS` is a JSON map, normally `{}` until key rotation. |
+| `AUTH_CREDENTIAL_ENCRYPTION_PROVIDER` | `vault` for the supplied Compose stack, or `local` for local encryption. With `local`, set a separate 32-byte base64url `AUTH_CREDENTIAL_ENCRYPTION_KEY`; rotation settings are in the example. |
+| `AUTH_VAULT_ADDR`, `AUTH_VAULT_TRANSIT_MOUNT`, `AUTH_VAULT_TRANSIT_KEY`, `AUTH_VAULT_EMAIL_TRANSIT_KEY` | Keep the example's Vault address and key names for the bundled Vault bootstrap. Timeout and renewal settings are in `.env.example`. |
+| `AUTH_EMAIL_FROM`, `AUTH_EMAIL_MAX_RETRIES`, `AUTH_EMAIL_RETRY_DELAYS_SECONDS` | Local sender and retry policy. The retry count must currently be `3`, and the JSON list must contain exactly three positive delays (at most 86400 seconds each). |
+| `AUTH_GITHUB_CLIENT_ID`, `AUTH_GITHUB_CLIENT_SECRET`, `AUTH_GITHUB_REDIRECT_URI` | Optional for GitHub OAuth. Create a GitHub OAuth app and use its client ID and secret; register the exact callback URL shown in the example. |
+| `AUTH_GOOGLE_CLIENT_ID`, `AUTH_GOOGLE_CLIENT_SECRET`, `AUTH_GOOGLE_REDIRECT_URI` | Optional for Google OAuth. Create a Google Cloud OAuth client and register the exact callback URL shown in the example. |
+| `TAVILY_API_KEY` | Optional; obtain a key from Tavily to enable public-web research. |
+| `AGENT_OPENAI_API_KEY`, `AGENT_ANTHROPIC_API_KEY`, `AGENT_GOOGLE_API_KEY`, `AGENT_XAI_API_KEY` | Optional provider keys for agent execution; obtain the key for the provider you use from that provider's developer console. |
+| `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_ENDPOINT`, `LANGSMITH_PROJECT` | Optional tracing. `LANGSMITH_TRACING` defaults to `false`; when `true`, obtain an API key from LangSmith. Inputs and outputs are hidden by default. |
+| `REVIEW_MAX_ATTEMPTS`, `REVIEW_RETRY_BASE_SECONDS`, `REVIEW_RETRY_MAX_SECONDS`, `REVIEW_POLL_SECONDS`, `REVIEW_PROCESSING_TIMEOUT_SECONDS` | Optional review-worker tuning; use the example defaults. Maximum retry delay must be at least the base delay. |
+| `BACKEND_HTTP_PORT` | Optional host port, default `8000`. If changed, update the frontend API URL, OAuth callback URLs and their provider registrations. |
+
+For skills.sh, configure the optional local `VERCEL_OIDC_TOKEN` using
+`vercel env pull`; production proxy configuration is described in the example.
+Other service and test defaults are defined in `compose.yaml` and `.env.example`.
+
+### Frontend environment (`frontend/.env.local`)
+
+Vite embeds `VITE_` values in browser code: never put backend secrets here.
+Restart the frontend after editing these values. Mode-specific files such as
+`frontend/.env.web` supply defaults; `.env.local` overrides them.
+
+| Variable | Value and source |
+| --- | --- |
+| `VITE_API_BASE_URL` | Browser-accessible API URL, default `http://localhost:8000`; its port must match `BACKEND_HTTP_PORT`. |
+| `VITE_APP_MODE` | `web` or `desktop`; the checked-in mode files select the appropriate value. |
+| `VITE_POSTHOG_KEY`, `VITE_POSTHOG_HOST` | Optional PostHog project key and ingestion host; obtain the project key from PostHog. The example host is `https://us.i.posthog.com`. |
+| `VITE_APP_VERSION` | Optional displayed analytics version; defaults to `0.0.0`. |
+| `VITE_DESKTOP_DOWNLOAD_URL` | Optional URL overriding the desktop download link. |
 
 PostgreSQL, Redis, RabbitMQ, Mailpit SMTP, and Vault stay on private Docker networks. The backend and worker connect to them as `postgres`, `redis`, `rabbitmq`, `mailpit`, and `vault`.
 
@@ -97,7 +170,8 @@ This waits for PostgreSQL and runs Alembic in a separate migration-only containe
 
 The `test` Compose profile uses a separate PostgreSQL service, `postgres-test`, and the `trace_test` database. It has its own volume and credentials, so integration migrations cannot modify the development database.
 
-Set `TEST_POSTGRES_PASSWORD` and `TEST_TRACE_APP_PASSWORD` in `.env`, then run:
+Set the four `TEST_*_PASSWORD` values in `.env` and update the corresponding
+`TEST_*_DATABASE_URL` passwords to match, then run:
 
 ```bash
 ./scripts/migrate-test.sh
