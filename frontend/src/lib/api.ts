@@ -6,6 +6,7 @@ import {
   setDesktopCsrfToken,
 } from "@/lib/desktop-auth-state"
 import { desktopTelemetry } from "@/lib/desktop-telemetry"
+import { desktopRequest } from "@/lib/desktop-http"
 import { runtimeConfig } from "@/lib/runtime-config"
 
 export type Session = {
@@ -526,13 +527,14 @@ const csrfFreePaths = new Set([
 ])
 
 async function csrfToken(path: string): Promise<string | undefined> {
-  if (isTauri()) {
-    return getDesktopCsrfToken() ?? undefined
+  const desktopToken = isTauri() ? getDesktopCsrfToken() : null
+  if (desktopToken) {
+    return desktopToken
   }
 
   const apiHost = new URL(runtimeConfig.apiBaseUrl).hostname
   let cookieToken: string | undefined
-  if (apiHost === window.location.hostname) {
+  if (!isTauri() && apiHost === window.location.hostname) {
     cookieToken = document.cookie
       .split("; ")
       .find((entry) => entry.startsWith("trace_csrf="))
@@ -547,7 +549,10 @@ async function csrfToken(path: string): Promise<string | undefined> {
   }
 
   try {
-    const response = await request<{ csrf_token: string }>("/auth/csrf")
+    // After a restart the desktop app still has its cookies but no token.
+    const response = rememberDesktopCsrf(
+      await request<{ csrf_token: string }>("/auth/csrf"),
+    )
     return response.csrf_token
   } catch (error) {
     if (path === "/auth/logout" && isUnauthenticated(error)) {
@@ -584,11 +589,25 @@ async function request<T>(
     }
   }
 
-  const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
-    ...init,
-    credentials: "include",
-    headers,
-  })
+  const response = isTauri()
+    ? await (async () => {
+        const desktopInit: RequestInit = { ...init, headers }
+        // Rust keeps no HTTP cache, so there is nothing for this to control.
+        delete desktopInit.cache
+        const result = await desktopRequest(path, desktopInit)
+        return new Response(result.status === 204 ? null : result.body, {
+          status: result.status,
+          headers: {
+            ...(result.retryAfter ? { "Retry-After": result.retryAfter } : {}),
+            ...(result.requestId ? { "X-Request-ID": result.requestId } : {}),
+          },
+        })
+      })()
+    : await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
+        ...init,
+        credentials: "include",
+        headers,
+      })
 
   if (response.status === 204) {
     return undefined as T
@@ -652,7 +671,7 @@ type AuthenticatedResponse = {
   csrf_token: string
 }
 
-function rememberDesktopCsrf(response: AuthenticatedResponse) {
+function rememberDesktopCsrf<T extends { csrf_token: string }>(response: T): T {
   if (isTauri()) {
     setDesktopCsrfToken(response.csrf_token)
   }

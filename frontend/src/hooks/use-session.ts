@@ -1,7 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { authApi, isUnauthenticated, type Session } from '@/lib/api'
-import { getDesktopCsrfToken } from '@/lib/desktop-auth-state'
-import { isTauri } from '@tauri-apps/api/core'
 import { useSessionBoundary } from '@/components/auth/session-boundary-context'
 import { resetAnalytics, trackEvent } from '@/lib/analytics'
 
@@ -10,10 +8,6 @@ export const sessionQueryKey = ['auth', 'session'] as const
 let refreshInFlight: Promise<void> | undefined
 
 function refreshOnce() {
-  if (isTauri() && !getDesktopCsrfToken()) {
-    return Promise.reject(new Error('No active session'))
-  }
-
   refreshInFlight ??= authApi
     .refresh()
     .then(() => undefined)

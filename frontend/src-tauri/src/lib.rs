@@ -1,7 +1,12 @@
+mod desktop_http;
 mod folder_picker;
 mod local_database;
+mod notification_stream;
+mod session_cookies;
 mod telemetry;
 mod webdriver_automation;
+
+use tauri::Manager;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -49,6 +54,9 @@ pub fn run() {
 
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
+            desktop_http::desktop_http_request,
+            notification_stream::desktop_notifications_open,
+            notification_stream::desktop_notifications_close,
             folder_picker::pick_local_folder,
             folder_picker::validate_local_folder,
             folder_picker::capture_local_source_snapshot,
@@ -70,6 +78,8 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            let cookie_file = app.path().app_data_dir()?.join("session-cookies.json");
+            app.manage(desktop_http::DesktopHttp::open(cookie_file)?);
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
