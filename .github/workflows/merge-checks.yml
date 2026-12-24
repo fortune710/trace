@@ -147,6 +147,23 @@ jobs:
           Expand-Archive -Path $zip -DestinationPath $dir -Force
           & "$dir\msedgedriver.exe" --version
           Add-Content -Path $env:GITHUB_PATH -Value $dir
+      # TEMPORARY diagnostic, to be removed before merge.
+      - name: Probe WebView2 environment overrides
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+          Write-Host "Elevated: $($principal.IsInRole('Administrator'))"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--trace-env-probe'
+          $env:WEBVIEW2_USER_DATA_FOLDER = "$env:RUNNER_TEMP\webview2-probe"
+          $app = Start-Process src-tauri\target\debug\trace-desktop.exe -PassThru
+          Start-Sleep -Seconds 20
+          Write-Host "App still running: $(-not $app.HasExited)"
+          Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
+            Where-Object { $_.CommandLine -notmatch '--type=' } |
+            ForEach-Object { Write-Host $_.CommandLine }
+          Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue
+          Stop-Process -Name msedgewebview2 -Force -ErrorAction SilentlyContinue
       - if: runner.os != 'macOS'
         run: bun run test:e2e:desktop
       - if: failure()
