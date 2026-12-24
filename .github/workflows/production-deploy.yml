@@ -57,12 +57,32 @@ jobs:
           changed_files="$(git diff --no-renames --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
           if grep -q '^backend/alembic/versions/' <<< "$changed_files"; then
             echo 'deploy=false' >> "$GITHUB_OUTPUT"
-          elif ! grep -qv '^frontend/' <<< "$changed_files"; then
-            # Vercel deploys the frontend; the VPS has nothing to update.
-            echo 'deploy=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          deploy=true
+          # Vercel deploys the frontend, so a frontend-only push can skip the VPS,
+          # but only if the VPS already has everything else. Re-running a run
+          # always deploys, which is how a changed secret gets applied.
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] && ! grep -qv '^frontend/' <<< "$changed_files"; then
+            successful_runs="$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/production-deploy.yml/runs?branch=main&status=success&per_page=30" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')"
+            # A run succeeds even when it skipped deploy, so look for the newest
+            # one whose deploy job ran. If there is none, deploy.
+            while read -r run_id run_sha; do
+              [[ -n "$run_id" ]] || continue
+              deploy_job="$(gh api \
+                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id')"
+              [[ -n "$deploy_job" ]] || continue
+              if pending_files="$(git diff --no-renames --name-only "$run_sha" "$GITHUB_SHA")" &&
+                ! grep -qv '^frontend/' <<< "$pending_files"; then
+                deploy=false
+              fi
+              break
+            done <<< "$successful_runs"
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: select-deployment

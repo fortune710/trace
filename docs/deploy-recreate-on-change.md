@@ -9,8 +9,15 @@ with a default.
 ## What the deploy does
 
 A push to `main` that changes only `frontend/` does not deploy: Vercel serves
-the frontend, and the VPS only proxies to it. To apply a changed Actions secret
-without waiting for a push that does deploy, re-run an earlier deploy run.
+the frontend, and the VPS only proxies to it. Such a push still deploys when
+other changes since the last successful deploy are waiting, for example after a
+failed deploy.
+
+To apply a changed Actions secret without waiting for a push, use **Re-run all
+jobs** on the newest Production Deployment run. A re-run deploys even if that
+push changed only `frontend/`. Do not re-run an older run: it renders
+`.env.production` from its own commit, so variables added or changed in the
+workflow or renderer since then would be lost.
 
 `scripts/deploy/recreate-changed-services.py` replaces the plain
 `docker compose up --build -d --wait` step of
