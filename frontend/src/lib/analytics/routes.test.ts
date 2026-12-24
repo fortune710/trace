@@ -16,4 +16,8 @@ describe("normalizeRoutePattern", () => {
     expect(normalizeRoutePattern("/settings/api-keys")).toBe("/settings/api-keys")
     expect(normalizeRoutePattern("/")).toBe("/")
   })
+
+  it("recognizes the emailed password reset path", () => {
+    expect(normalizeRoutePattern("/auth/reset-password/")).toBe("/auth/reset-password")
+  })
 })

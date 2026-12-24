@@ -4,6 +4,7 @@ const ROUTE_PATTERNS: Array<{ pattern: RegExp; route: string }> = [
   { pattern: /^\/sign-up\/?$/, route: "/sign-up" },
   { pattern: /^\/forgot-password\/?$/, route: "/forgot-password" },
   { pattern: /^\/reset-password\/?$/, route: "/reset-password" },
+  { pattern: /^\/auth\/reset-password\/?$/, route: "/auth/reset-password" },
   { pattern: /^\/auth\/verify\/?$/, route: "/auth/verify" },
   { pattern: /^\/auth\/callback\/?$/, route: "/auth/callback" },
   { pattern: /^\/account\/?$/, route: "/account" },
