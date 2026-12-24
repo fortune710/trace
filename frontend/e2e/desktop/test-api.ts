@@ -84,6 +84,12 @@ export function startDesktopTestApi(): DesktopTestApi {
           : response(request, { user_id: "desktop-e2e-user", session_id: "desktop-e2e-session" })
       }
 
+      if (url.pathname === "/auth/csrf" && request.method === "GET") {
+        return sessionExpired
+          ? response(request, { error: { code: "unauthenticated" } }, 401)
+          : response(request, { csrf_token: "desktop-e2e-csrf" })
+      }
+
       if (url.pathname === "/auth/refresh" && request.method === "POST") {
         return sessionExpired
           ? response(request, { error: { code: "unauthenticated" } }, 401)
