@@ -52,6 +52,36 @@ test.describe('isolated authentication stack', () => {
     await expect(page.getByRole('button', { name: 'Open account menu for student.e2e@example.test' })).toBeVisible()
   })
 
+  test('a user can reset their password from the emailed link', async ({ page, request }) => {
+    const resetEmail = 'reset.e2e@example.test'
+    const newPassword = 'new-correct-horse-battery-staple'
+
+    await page.goto('/sign-up')
+    await page.getByLabel('Email').fill(resetEmail)
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await page.goto(await latestEmailLink(request, resetEmail, '/auth/verify'))
+    await page.getByRole('button', { name: 'Verify email' }).click()
+    await expect(page.getByRole('status')).toContainText('Email verified')
+
+    await page.goto('/forgot-password')
+    await page.getByLabel('Email').fill(resetEmail)
+    await page.getByRole('button', { name: 'Send instructions' }).click()
+    await expect(page.getByRole('status')).toContainText('recovery instructions')
+
+    await page.goto(await latestEmailLink(request, resetEmail, '/auth/reset-password'))
+    await expect(page.getByRole('heading', { name: 'Choose a new password' })).toBeVisible()
+    await page.getByLabel('Password').fill(newPassword)
+    await page.getByRole('button', { name: 'Reset password' }).click()
+    await expect(page.getByRole('status')).toContainText('Password reset')
+
+    await openSignIn(page)
+    await page.getByLabel('Email').fill(resetEmail)
+    await page.getByLabel('Password').fill(newPassword)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByRole('button', { name: `Open account menu for ${resetEmail}` })).toBeVisible()
+  })
+
   test('invalid credentials do not authenticate a user', async ({ page }) => {
     await openSignIn(page)
     await page.getByLabel('Email').fill(email)

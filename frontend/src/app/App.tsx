@@ -50,6 +50,11 @@ function App() {
           path="/reset-password"
           element={<ResetPasswordPage />}
         />
+        {/* Password reset emails link here; see backend/auth/email_delivery.py. */}
+        <Route
+          path="/auth/reset-password"
+          element={<ResetPasswordPage />}
+        />
         <Route
           path="/auth/verify"
           element={<VerifyEmailPage />}

@@ -153,6 +153,21 @@ describe("SessionBoundary", () => {
     expect(screen.queryByRole("dialog")).toBeNull()
   })
 
+  it("does not show the dialog on the emailed password reset path", () => {
+    const view = renderBoundary("/auth/reset-password")
+
+    sessionState.data = null
+    view.rerender(
+      <MemoryRouter initialEntries={["/auth/reset-password"]}>
+        <SessionBoundary>
+          <Location />
+        </SessionBoundary>
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByRole("dialog")).toBeNull()
+  })
+
   it("does not treat an intentional logout as an expired session", () => {
     const view = render(
       <MemoryRouter initialEntries={["/projects"]}>
