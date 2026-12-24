@@ -114,6 +114,7 @@ describe("analytics client", () => {
     expect(posthogMocks.register).toHaveBeenCalledWith(
       expect.objectContaining({
         app_surface: "web",
+        platform: "web",
         app_environment: "production",
       }),
     )

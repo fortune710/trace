@@ -2,7 +2,11 @@
 import posthog, { type CaptureResult } from "posthog-js"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
-import { initAnalytics, trackEvent } from "@/lib/analytics/client"
+import {
+  initAnalytics,
+  resetAnalytics,
+  trackEvent,
+} from "@/lib/analytics/client"
 
 // Runs the real SDK, so a sanitizer rule that rewrites a property PostHog needs
 // for ingestion fails here even though the mocked client tests still pass.
@@ -35,5 +39,21 @@ describe("analytics client with the real PostHog SDK", () => {
 
     const event = captured.find((item) => item.event === "auth_logout_clicked")
     expect(event?.properties.token).toBe(key)
+  })
+
+  it("tags events with the runtime platform", () => {
+    posthog.capture("$pageview")
+
+    const event = captured.find((item) => item.event === "$pageview")
+    expect(event?.properties.platform).toBe("web")
+  })
+
+  it("reports tauri inside the desktop webview", () => {
+    vi.stubGlobal("isTauri", true)
+    resetAnalytics()
+    trackEvent("auth_sign_in_submitted")
+
+    const event = captured.find((item) => item.event === "auth_sign_in_submitted")
+    expect(event?.properties.platform).toBe("tauri")
   })
 })

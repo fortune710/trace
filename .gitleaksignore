@@ -11,3 +11,6 @@ bb7e53f1acff18dd23cc0fd100b505a9ab85c28c:scripts/ci/write-compose-env.sh:generic
 # Historical test-only placeholder from ec2b4fb; it has been replaced with a
 # non-secret-shaped fixture in the current source.
 ec2b4fbb26193e6af92f43e251084fb3f9bdb837:backend/tests/test_remediation_prompt_template.py:generic-api-key:75
+# PostHog project key for desktop builds. It is a public client key that ships
+# inside every build, not a credential. Line 3 must remain that key.
+frontend/.env.desktop-production:generic-api-key:3

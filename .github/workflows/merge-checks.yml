@@ -77,6 +77,9 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # Keeps CI builds and desktop E2E runs out of product analytics.
+      VITE_POSTHOG_KEY: ""
     defaults:
       run:
         working-directory: frontend
