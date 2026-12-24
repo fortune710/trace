@@ -32,4 +32,6 @@ tauri-plugin-single-instance = { version = "2.4.0", features = ["deep-link"] }
 tauri-plugin-sql = { version = "2.6.0", features = ["sqlite"] }
 tauri-plugin-log = "2"
 sha2 = "0.10"
+# Already in the tree through tauri-plugin-sql; used for multi-statement transactions.
+sqlx = { version = "0.8", default-features = false, features = ["sqlite"] }
 walkdir = "2"

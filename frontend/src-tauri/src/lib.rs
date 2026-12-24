@@ -1,4 +1,5 @@
 mod folder_picker;
+mod local_database;
 mod telemetry;
 mod webdriver_automation;
 
@@ -55,7 +56,8 @@ pub fn run() {
             folder_picker::apply_local_remediation,
             folder_picker::restore_local_remediation,
             telemetry::desktop_telemetry_platform,
-            telemetry::compress_desktop_telemetry
+            telemetry::compress_desktop_telemetry,
+            local_database::execute_local_transaction
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
         .plugin(tauri_plugin_deep_link::init())
