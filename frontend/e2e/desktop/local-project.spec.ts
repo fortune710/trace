@@ -102,6 +102,10 @@ async function withDesktopDriver(
   try {
     await callback(desktopDriver.client)
   } catch (error) {
+    // The screenshot needs a CI artifact download, so log the page as well.
+    const url = await desktopDriver.client.currentUrl().catch(() => "unknown")
+    const body = await desktopDriver.client.text("css selector", "body").catch(() => "unavailable")
+    console.error(`Scenario ${scenario} failed at ${url}\n${body}`)
     await desktopDriver.client
       .screenshot(testResultsDirectory, `desktop-${scenario}-failure.png`)
       .catch(() => undefined)
@@ -153,11 +157,12 @@ async function run() {
 
         await driver.type("css selector", "#project-name", "Desktop E2E project")
         await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Create project']")
-        await driver.waitForText("css selector", "body", "Projects")
-        assert.match(await driver.currentUrl(), /\/projects\/local:/)
+        // The page already reads "Projects", so wait for the navigation itself.
+        await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/projects/local:"))
 
         api.expireSession()
-        await driver.execute("window.dispatchEvent(new Event('focus'))")
+        // React Query refetches the session on visibilitychange, not on focus.
+        await driver.execute("window.dispatchEvent(new Event('visibilitychange'))")
         await driver.waitForText("css selector", "body", "Your session has ended")
         await driver.click("xpath", "//button[normalize-space(.)='Go to sign in']")
         await driver.waitForElement("css selector", "#email")

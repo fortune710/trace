@@ -18,7 +18,7 @@ function response(request: Request, body: unknown, status = 200) {
   const headers = {
     "access-control-allow-origin": request.headers.get("origin") ?? "*",
     "access-control-allow-credentials": "true",
-    "access-control-allow-headers": "content-type, x-csrf-token",
+    "access-control-allow-headers": "content-type, idempotency-key, x-csrf-token",
     "access-control-allow-methods": "GET, POST, OPTIONS",
   }
 

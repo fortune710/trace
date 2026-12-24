@@ -11,9 +11,15 @@ import {
   type LocalSourceRegistry,
 } from "@/lib/desktop-projects"
 
+type SqlStatement = {
+  query: string
+  values: Array<string | null>
+}
+
 type SqlDatabase = {
   execute(query: string, bindValues?: unknown[]): Promise<{ rowsAffected: number }>
   select<T>(query: string, bindValues?: unknown[]): Promise<T[]>
+  transaction(statements: SqlStatement[]): Promise<void>
 }
 
 type ProjectRow = {
@@ -63,7 +69,13 @@ async function loadDatabase(): Promise<SqlDatabase> {
   const { default: Database } = await import("@tauri-apps/plugin-sql")
   const database = await Database.load(databasePath)
   await database.execute(`PRAGMA busy_timeout = ${busyTimeoutMilliseconds}`)
-  return database
+  return {
+    execute: (query, bindValues) => database.execute(query, bindValues),
+    select: <T>(query: string, bindValues?: unknown[]) => database.select<T[]>(query, bindValues),
+    // The plugin may run each execute call on a different pooled connection, so
+    // transactions go through a command that holds one connection throughout.
+    transaction: (statements) => invoke<void>("execute_local_transaction", { statements }),
+  }
 }
 
 function now() {
@@ -170,23 +182,25 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
 
   async insertLocal(project: DesktopProjectRecord): Promise<void> {
     this.assertLocalProject(project)
-    try {
-      await this.withTransaction(async (database) => {
-        const existing = await database.select<{ id: string }>(
-          `SELECT id
-           FROM desktop_projects
-           WHERE account_id = $1
-             AND persistence = 'local'
-             AND local_canonical_path = $2
-           LIMIT 1`,
-          [project.accountId, project.source.canonicalPath],
-        )
-        if (existing[0]) throw new LocalProjectCreationError("already_exists")
+    const database = await this.database
+    const existing = await database.select<{ id: string }>(
+      `SELECT id
+       FROM desktop_projects
+       WHERE account_id = $1
+         AND persistence = 'local'
+         AND local_canonical_path = $2
+       LIMIT 1`,
+      [project.accountId, project.source.canonicalPath],
+    )
+    if (existing[0]) throw new LocalProjectCreationError("already_exists")
 
-        await this.upsertSource(database, project.accountId, project.source)
-        await this.insertProject(database, project)
-      })
+    try {
+      await database.transaction([
+        upsertSourceStatement(project.accountId, project.source),
+        insertProjectStatement(project),
+      ])
     } catch (error) {
+      // The unique index catches a project added since the check above.
       if (isLocalProjectPathConstraint(error)) {
         throw new LocalProjectCreationError("already_exists")
       }
@@ -196,34 +210,35 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
 
   async updateLocal(project: DesktopProjectRecord): Promise<void> {
     this.assertLocalProject(project)
-    await this.withTransaction(async (database) => {
-      await this.upsertSource(database, project.accountId, project.source)
-      await database.execute(
-         `UPDATE desktop_projects
+    const database = await this.database
+    await database.transaction([
+      upsertSourceStatement(project.accountId, project.source),
+      {
+        query: `UPDATE desktop_projects
          SET name = $1, category = $2, local_canonical_path = $3, api_project_id = $4, updated_at = $5, api_cache_status = 'not_applicable'
          WHERE id = $6 AND account_id = $7 AND persistence = 'local'`,
-        [project.name, project.category, project.source.canonicalPath, project.source.apiProjectId, project.updatedAt, project.id, project.accountId],
-      )
-    })
+        values: [project.name, project.category, project.source.canonicalPath, project.source.apiProjectId ?? null, project.updatedAt, project.id, project.accountId],
+      },
+    ])
   }
 
   async removeLocal(accountId: string, projectId: string): Promise<void> {
-    await this.withTransaction(async (database) => {
-      const rows = await database.select<{ local_source_id: string | null }>(
-        "SELECT local_source_id FROM desktop_projects WHERE id = $1 AND account_id = $2 AND persistence = 'local'",
-        [projectId, accountId],
-      )
-      await database.execute(
-        "DELETE FROM desktop_projects WHERE id = $1 AND account_id = $2 AND persistence = 'local'",
-        [projectId, accountId],
-      )
-      if (rows[0]?.local_source_id) {
-        await database.execute(
-          "DELETE FROM local_sources WHERE account_id = $1 AND source_id = $2",
-          [accountId, rows[0].local_source_id],
-        )
-      }
-    })
+    const database = await this.database
+    const rows = await database.select<{ local_source_id: string | null }>(
+      "SELECT local_source_id FROM desktop_projects WHERE id = $1 AND account_id = $2 AND persistence = 'local'",
+      [projectId, accountId],
+    )
+    const statements: SqlStatement[] = [{
+      query: "DELETE FROM desktop_projects WHERE id = $1 AND account_id = $2 AND persistence = 'local'",
+      values: [projectId, accountId],
+    }]
+    if (rows[0]?.local_source_id) {
+      statements.push({
+        query: "DELETE FROM local_sources WHERE account_id = $1 AND source_id = $2",
+        values: [accountId, rows[0].local_source_id],
+      })
+    }
+    await database.transaction(statements)
   }
 
   async replaceApiCache(accountId: string, projects: DesktopProjectRecord[], fetchedAt: string): Promise<void> {
@@ -231,15 +246,16 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
       (project) => project.accountId === accountId && project.persistence === "api_cache" && project.source.kind === "github",
     )
 
-    await this.withTransaction(async (database) => {
-      await database.execute(
-        "DELETE FROM desktop_projects WHERE account_id = $1 AND persistence = 'api_cache'",
-        [accountId],
-      )
-      for (const project of apiProjects) {
-        await this.insertProject(database, { ...project, apiLastFetchedAt: fetchedAt, apiCacheStatus: "fresh" })
-      }
-    })
+    const database = await this.database
+    await database.transaction([
+      {
+        query: "DELETE FROM desktop_projects WHERE account_id = $1 AND persistence = 'api_cache'",
+        values: [accountId],
+      },
+      ...apiProjects.map((project) =>
+        insertProjectStatement({ ...project, apiLastFetchedAt: fetchedAt, apiCacheStatus: "fresh" }),
+      ),
+    ])
   }
 
   async markApiCache(accountId: string, status: "fresh" | "stale" | "unavailable", fetchedAt: string | null): Promise<void> {
@@ -323,51 +339,59 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
   }
 
   async disconnect(accountId: string, sourceId: string): Promise<void> {
-    await this.withTransaction(async (database) => {
-      await database.execute(
-        "DELETE FROM desktop_projects WHERE account_id = $1 AND persistence = 'local' AND local_source_id = $2",
-        [accountId, sourceId],
-      )
-      await database.execute(
-        "DELETE FROM local_sources WHERE account_id = $1 AND source_id = $2",
-        [accountId, sourceId],
-      )
-    })
+    const database = await this.database
+    await database.transaction([
+      {
+        query: "DELETE FROM desktop_projects WHERE account_id = $1 AND persistence = 'local' AND local_source_id = $2",
+        values: [accountId, sourceId],
+      },
+      {
+        query: "DELETE FROM local_sources WHERE account_id = $1 AND source_id = $2",
+        values: [accountId, sourceId],
+      },
+    ])
   }
 
-  private async insertProject(database: SqlDatabase, project: DesktopProjectRecord): Promise<void> {
-    const source = project.source
-    await database.execute(
-      `INSERT INTO desktop_projects
+  private assertLocalProject(project: DesktopProjectRecord): asserts project is DesktopProjectRecord & { source: DesktopLocalSource } {
+    if (project.persistence !== "local" || project.source.kind !== "local") {
+      throw new Error("Only local projects can be written through the local project store")
+    }
+  }
+}
+
+function insertProjectStatement(project: DesktopProjectRecord): SqlStatement {
+  const source = project.source
+  return {
+    query: `INSERT INTO desktop_projects
        (id, account_id, persistence, name, category, source_kind, local_source_id, api_project_id,
         repository_owner, repository_name, branch_name, current_revision, created_at, updated_at,
         api_last_fetched_at, api_cache_status, local_canonical_path)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-      [
-        project.id,
-        project.accountId,
-        project.persistence,
-        project.name,
-        project.category,
-        source.kind,
-        source.kind === "local" ? source.sourceId : null,
-        source.apiProjectId,
-        source.kind === "github" ? source.repositoryOwner : null,
-        source.kind === "github" ? source.repositoryName : null,
-        source.kind === "github" ? source.branchName : null,
-        source.kind === "github" ? source.currentRevision : null,
-        project.createdAt,
-        project.updatedAt,
-        project.apiLastFetchedAt,
-        project.apiCacheStatus,
-        source.kind === "local" ? source.canonicalPath : null,
-      ],
-    )
+    values: [
+      project.id,
+      project.accountId,
+      project.persistence,
+      project.name,
+      project.category,
+      source.kind,
+      source.kind === "local" ? source.sourceId : null,
+      source.apiProjectId ?? null,
+      source.kind === "github" ? source.repositoryOwner : null,
+      source.kind === "github" ? source.repositoryName : null,
+      source.kind === "github" ? source.branchName : null,
+      source.kind === "github" ? source.currentRevision : null,
+      project.createdAt,
+      project.updatedAt,
+      project.apiLastFetchedAt,
+      project.apiCacheStatus,
+      source.kind === "local" ? source.canonicalPath : null,
+    ],
   }
+}
 
-  private async upsertSource(database: SqlDatabase, accountId: string, source: DesktopLocalSource): Promise<void> {
-    await database.execute(
-      `INSERT INTO local_sources
+function upsertSourceStatement(accountId: string, source: DesktopLocalSource): SqlStatement {
+  return {
+    query: `INSERT INTO local_sources
        (account_id, source_id, display_name, canonical_path, availability, last_validated_at, created_at, updated_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $7)
        ON CONFLICT (account_id, source_id) DO UPDATE SET
@@ -376,34 +400,15 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
          availability = excluded.availability,
          last_validated_at = excluded.last_validated_at,
          updated_at = excluded.updated_at`,
-      [accountId, source.sourceId, source.displayName, source.canonicalPath, source.availability, source.lastValidatedAt, now()],
-    )
-  }
-
-  private assertLocalProject(project: DesktopProjectRecord): asserts project is DesktopProjectRecord & { source: DesktopLocalSource } {
-    if (project.persistence !== "local" || project.source.kind !== "local") {
-      throw new Error("Only local projects can be written through the local project store")
-    }
-  }
-
-  private async withTransaction<T>(operation: (database: SqlDatabase) => Promise<T>): Promise<T> {
-    const database = await this.database
-    await database.execute("BEGIN IMMEDIATE")
-    try {
-      const result = await operation(database)
-      await database.execute("COMMIT")
-      return result
-    } catch (error) {
-      await database.execute("ROLLBACK")
-      throw error
-    }
+    values: [accountId, source.sourceId, source.displayName, source.canonicalPath, source.availability, source.lastValidatedAt, now()],
   }
 }
 
 function isLocalProjectPathConstraint(error: unknown): boolean {
-  if (!(error instanceof Error)) return false
-  return error.message.includes("desktop_projects_local_path_key")
-    || error.message.includes("desktop_projects.account_id, desktop_projects.local_canonical_path")
+  // Tauri commands reject with a plain string rather than an Error.
+  const message = error instanceof Error ? error.message : String(error)
+  return message.includes("desktop_projects_local_path_key")
+    || message.includes("desktop_projects.account_id, desktop_projects.local_canonical_path")
 }
 
 export function getLocalProjectsDatabase(): Promise<LocalProjectsDatabase> {

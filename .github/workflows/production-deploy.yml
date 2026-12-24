@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Skip direct deployment when this push includes migrations
+      - name: Skip direct deployment for migration or frontend-only pushes
         id: route
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,12 +53,36 @@ jobs:
             exit 0
           fi
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          changed_files="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
+          # --no-renames lists both sides of a move, so a file leaving backend/ counts.
+          changed_files="$(git diff --no-renames --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
           if grep -q '^backend/alembic/versions/' <<< "$changed_files"; then
             echo 'deploy=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'deploy=true' >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          deploy=true
+          # Vercel deploys the frontend, so a frontend-only push can skip the VPS,
+          # but only if the VPS already has everything else. Re-running a run
+          # always deploys, which is how a changed secret gets applied.
+          if [[ "$GITHUB_RUN_ATTEMPT" == 1 ]] && ! grep -qv '^frontend/' <<< "$changed_files"; then
+            successful_runs="$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/production-deploy.yml/runs?branch=main&status=success&per_page=30" \
+              --jq '.workflow_runs[] | "\(.id) \(.head_sha)"')"
+            # A run succeeds even when it skipped deploy, so look for the newest
+            # one whose deploy job ran. If there is none, deploy.
+            while read -r run_id run_sha; do
+              [[ -n "$run_id" ]] || continue
+              deploy_job="$(gh api \
+                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?per_page=100" \
+                --jq '.jobs[] | select(.name == "deploy" and .conclusion == "success") | .id')"
+              [[ -n "$deploy_job" ]] || continue
+              if pending_files="$(git diff --no-renames --name-only "$run_sha" "$GITHUB_SHA")" &&
+                ! grep -qv '^frontend/' <<< "$pending_files"; then
+                deploy=false
+              fi
+              break
+            done <<< "$successful_runs"
+          fi
+          echo "deploy=$deploy" >> "$GITHUB_OUTPUT"
 
   deploy:
     needs: select-deployment

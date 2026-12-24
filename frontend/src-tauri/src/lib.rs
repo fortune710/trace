@@ -1,8 +1,10 @@
 mod desktop_http;
 mod folder_picker;
+mod local_database;
 mod notification_stream;
 mod session_cookies;
 mod telemetry;
+mod webdriver_automation;
 
 use tauri::Manager;
 
@@ -47,6 +49,9 @@ pub fn run() {
         },
     ];
 
+    let mut context: tauri::Context = tauri::generate_context!();
+    let automation_windows = webdriver_automation::defer_windows(context.config_mut());
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             desktop_http::desktop_http_request,
@@ -59,7 +64,8 @@ pub fn run() {
             folder_picker::apply_local_remediation,
             folder_picker::restore_local_remediation,
             telemetry::desktop_telemetry_platform,
-            telemetry::compress_desktop_telemetry
+            telemetry::compress_desktop_telemetry,
+            local_database::execute_local_transaction
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
         .plugin(tauri_plugin_deep_link::init())
@@ -71,7 +77,7 @@ pub fn run() {
                 .add_migrations("sqlite:trace.db", migrations)
                 .build(),
         )
-        .setup(|app| {
+        .setup(move |app| {
             let cookie_file = app.path().app_data_dir()?.join("session-cookies.json");
             app.manage(desktop_http::DesktopHttp::open(cookie_file)?);
             if cfg!(debug_assertions) {
@@ -81,8 +87,9 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            webdriver_automation::open_windows(app, &automation_windows)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while building tauri application");
 }
