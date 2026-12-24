@@ -1,34 +1,42 @@
 name: Production Deployment
 
 on:
-  pull_request_target:
-    types: [closed]
+  # Keep this on push. GitHub blocks pull_request_target in public repositories
+  # by default, which fails the run before any job starts.
+  push:
     branches: [main]
   workflow_run:
     workflows: [Production Database Migrations]
     types: [completed]
+    branches: [main]
 
 permissions:
   actions: read
   contents: read
-  pull-requests: read
 
 jobs:
   select-deployment:
     if: >-
-      (github.event_name == 'pull_request_target' && github.event.pull_request.merged == true) ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_run' &&
-       github.event.workflow_run.event == 'pull_request_target' &&
+       github.event.workflow_run.event == 'push' &&
        github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     outputs:
       deploy: ${{ steps.route.outputs.deploy }}
     steps:
-      - name: Skip direct deployment when this merge includes migrations
+      - name: Check out history to compare the pushed commits
+        if: github.event_name == 'push'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Skip direct deployment when this push includes migrations
         id: route
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BEFORE_SHA: ${{ github.event.before }}
           MIGRATION_RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           set -euo pipefail
@@ -44,10 +52,8 @@ jobs:
             fi
             exit 0
           fi
-          [[ "$PR_NUMBER" =~ ^[0-9]+$ ]] || exit 1
-          changed_files="$(gh api --paginate \
-            "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
-            --jq '.[].filename')"
+          [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          changed_files="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
           if grep -q '^backend/alembic/versions/' <<< "$changed_files"; then
             echo 'deploy=false' >> "$GITHUB_OUTPUT"
           else

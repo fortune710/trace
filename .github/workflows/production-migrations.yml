@@ -1,8 +1,9 @@
 name: Production Database Migrations
 
 on:
-  pull_request_target:
-    types: [closed]
+  # Keep this on push. GitHub blocks pull_request_target in public repositories
+  # by default, which fails the run before any job starts.
+  push:
     branches: [main]
     paths:
       - backend/alembic/versions/**
@@ -12,7 +13,6 @@ permissions:
 
 jobs:
   migrate:
-    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     environment: production
     concurrency:
