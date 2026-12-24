@@ -63,7 +63,7 @@ def decode_snapshot_entries(
             except (ValueError, UnicodeError, binascii.Error) as error:
                 raise ValueError("snapshot_entry_invalid") from error
             total += len(data)
-            if len(data) > 256_000 or total > 4_000_000:
+            if len(data) > 256_000 or total > 5_000_000:
                 raise ValueError("snapshot_too_large")
             files[path] = data
             records.append((path, False, hashlib.sha256(data).digest()))
