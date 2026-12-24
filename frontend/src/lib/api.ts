@@ -527,13 +527,14 @@ const csrfFreePaths = new Set([
 ])
 
 async function csrfToken(path: string): Promise<string | undefined> {
-  if (isTauri()) {
-    return getDesktopCsrfToken() ?? undefined
+  const desktopToken = isTauri() ? getDesktopCsrfToken() : null
+  if (desktopToken) {
+    return desktopToken
   }
 
   const apiHost = new URL(runtimeConfig.apiBaseUrl).hostname
   let cookieToken: string | undefined
-  if (apiHost === window.location.hostname) {
+  if (!isTauri() && apiHost === window.location.hostname) {
     cookieToken = document.cookie
       .split("; ")
       .find((entry) => entry.startsWith("trace_csrf="))
@@ -548,7 +549,10 @@ async function csrfToken(path: string): Promise<string | undefined> {
   }
 
   try {
-    const response = await request<{ csrf_token: string }>("/auth/csrf")
+    // After a restart the desktop app still has its cookies but no token.
+    const response = rememberDesktopCsrf(
+      await request<{ csrf_token: string }>("/auth/csrf"),
+    )
     return response.csrf_token
   } catch (error) {
     if (path === "/auth/logout" && isUnauthenticated(error)) {
@@ -664,7 +668,7 @@ type AuthenticatedResponse = {
   csrf_token: string
 }
 
-function rememberDesktopCsrf(response: AuthenticatedResponse) {
+function rememberDesktopCsrf<T extends { csrf_token: string }>(response: T): T {
   if (isTauri()) {
     setDesktopCsrfToken(response.csrf_token)
   }

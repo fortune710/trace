@@ -53,6 +53,15 @@ describe("parseDesktopRequest", () => {
     await expect(parseDesktopRequest(path as string, init as RequestInit)).rejects.toThrow()
   })
 
+  it("fails the way fetch does when Rust cannot send the request", async () => {
+    invoke.mockRejectedValueOnce("Desktop API request failed")
+
+    const failure = desktopRequest("/auth/session", { method: "GET" })
+
+    await expect(failure).rejects.toBeInstanceOf(TypeError)
+    await expect(failure).rejects.toThrow("Desktop API request failed")
+  })
+
   it("passes the parsed request to the desktop command", async () => {
     invoke.mockResolvedValueOnce({ status: 200, body: "{}", retryAfter: null, requestId: null })
 

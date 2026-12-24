@@ -9,6 +9,13 @@
     "core:default",
     "dialog:allow-open",
     "fs:default",
+    {
+      "identifier": "fs:scope",
+      "deny": [
+        { "path": "$APPDATA/session-cookies.json" },
+        { "path": "$APPDATA/session-cookies.json.tmp" }
+      ]
+    },
     "shell:default",
     "deep-link:default",
     "sql:default",

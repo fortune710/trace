@@ -102,5 +102,10 @@ export async function desktopRequest(
   init: RequestInit,
 ): Promise<DesktopResponse> {
   const request = await parseDesktopRequest(path, init)
-  return invoke<DesktopResponse>("desktop_http_request", { request })
+  try {
+    return await invoke<DesktopResponse>("desktop_http_request", { request })
+  } catch (error) {
+    // Rust rejects with a plain string. Match what fetch throws.
+    throw new TypeError(String(error), { cause: error })
+  }
 }

@@ -1,21 +1,30 @@
-use std::sync::Arc;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
 
-use reqwest::{Client, Method, Url, cookie::Jar, header::HeaderName};
+use reqwest::{Client, Method, Url, header::HeaderName};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::{notification_stream::ActiveStream, session_cookies::SessionCookies};
+
 pub struct DesktopHttp {
-    client: Client,
+    pub(crate) client: Client,
+    pub(crate) stream: Mutex<ActiveStream>,
 }
 
 impl DesktopHttp {
-    pub fn new() -> Result<Self, reqwest::Error> {
-        let jar = Arc::new(Jar::default());
+    pub fn open(cookie_file: PathBuf) -> Result<Self, reqwest::Error> {
+        let cookies = Arc::new(SessionCookies::load(cookie_file));
         let client = Client::builder()
-            .cookie_provider(jar)
+            .cookie_provider(cookies)
             .redirect(reqwest::redirect::Policy::none())
             .build()?;
-        Ok(Self { client })
+        Ok(Self {
+            client,
+            stream: Mutex::default(),
+        })
     }
 }
 
@@ -54,7 +63,7 @@ pub struct DesktopResponse {
     request_id: Option<String>,
 }
 
-fn validated_url(base_url: &str, path: &str) -> Result<Url, String> {
+pub(crate) fn validated_url(base_url: &str, path: &str) -> Result<Url, String> {
     let parsed_base = Url::parse(base_url).map_err(|_| "Invalid desktop API host")?;
     let local_debug_origin = cfg!(debug_assertions)
         && parsed_base.scheme() == "http"
@@ -95,6 +104,10 @@ pub async fn desktop_http_request(
     state: State<'_, DesktopHttp>,
     request: DesktopRequest,
 ) -> Result<DesktopResponse, String> {
+    send(&state.client, request).await
+}
+
+async fn send(client: &Client, request: DesktopRequest) -> Result<DesktopResponse, String> {
     let url = validated_url(&request.base_url, &request.path)?;
     let method = match request.method.as_str() {
         "GET" => Method::GET,
@@ -103,7 +116,7 @@ pub async fn desktop_http_request(
         "DELETE" => Method::DELETE,
         _ => return Err("Unsupported desktop API method".into()),
     };
-    let mut builder = state.client.request(method, url);
+    let mut builder = client.request(method, url);
     for (name, value) in request.headers {
         let normalized = name.to_ascii_lowercase();
         if !matches!(
@@ -173,7 +186,144 @@ pub async fn desktop_http_request(
 
 #[cfg(test)]
 mod tests {
-    use super::validated_url;
+    use std::{
+        collections::HashMap,
+        io::{Read, Write},
+        net::TcpListener,
+        path::PathBuf,
+        sync::mpsc,
+    };
+
+    use tauri::async_runtime::block_on;
+
+    use super::{DesktopHttp, DesktopRequest, DesktopResponse, send, validated_url};
+
+    const SIGN_IN: &str = "HTTP/1.1 200 OK\r\n\
+        Set-Cookie: trace_refresh=refresh-secret; Max-Age=600; Path=/auth; HttpOnly\r\n\
+        Content-Length: 2\r\nConnection: close\r\n\r\n{}";
+    const SIGN_OUT: &str = "HTTP/1.1 200 OK\r\n\
+        Set-Cookie: trace_refresh=; Max-Age=0; Path=/auth\r\n\
+        Content-Length: 2\r\nConnection: close\r\n\r\n{}";
+    const OK: &str = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+
+    /// Answers one request with each reply and records what it received.
+    fn server(replies: Vec<&'static str>) -> (String, mpsc::Receiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("test server");
+        let base_url = format!("http://{}", listener.local_addr().expect("address"));
+        let (sender, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            for reply in replies {
+                let (mut stream, _) = listener.accept().expect("connection");
+                let mut buffer = vec![0; 4096];
+                let length = stream.read(&mut buffer).expect("request");
+                let request = String::from_utf8_lossy(&buffer[..length]).to_lowercase();
+                sender.send(request).expect("record request");
+                stream.write_all(reply.as_bytes()).expect("reply");
+            }
+        });
+        (base_url, receiver)
+    }
+
+    fn cookie_file(name: &str) -> PathBuf {
+        let directory =
+            std::env::temp_dir().join(format!("trace-http-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        directory.join("session-cookies.json")
+    }
+
+    fn get(http: &DesktopHttp, base_url: &str) -> DesktopResponse {
+        let request = DesktopRequest {
+            base_url: base_url.to_owned(),
+            path: "/auth/session".to_owned(),
+            method: "GET".to_owned(),
+            headers: HashMap::new(),
+            body: None,
+        };
+        block_on(send(&http.client, request)).expect("response")
+    }
+
+    #[test]
+    fn keeps_session_cookies_after_the_app_restarts() {
+        let file = cookie_file("restart");
+        let (base_url, requests) = server(vec![SIGN_IN, OK]);
+
+        get(
+            &DesktopHttp::open(file.clone()).expect("first launch"),
+            &base_url,
+        );
+        get(&DesktopHttp::open(file).expect("second launch"), &base_url);
+
+        requests.recv().expect("sign-in request");
+        let after_restart = requests.recv().expect("request after restart");
+        assert!(after_restart.contains("cookie: trace_refresh=refresh-secret"));
+    }
+
+    #[test]
+    fn forgets_a_cookie_the_server_deletes() {
+        let file = cookie_file("sign-out");
+        let (base_url, requests) = server(vec![SIGN_IN, SIGN_OUT, OK]);
+        let http = DesktopHttp::open(file.clone()).expect("first launch");
+
+        get(&http, &base_url);
+        get(&http, &base_url);
+        get(
+            &DesktopHttp::open(file.clone()).expect("second launch"),
+            &base_url,
+        );
+
+        let requests: Vec<String> = requests.iter().collect();
+        assert!(!requests[2].contains("trace_refresh"));
+        let saved = std::fs::read_to_string(file).expect("cookie file");
+        assert!(!saved.contains("refresh-secret"));
+    }
+
+    #[test]
+    fn starts_signed_out_when_the_cookie_file_is_damaged() {
+        let file = cookie_file("damaged");
+        std::fs::create_dir_all(file.parent().expect("directory")).expect("directory");
+        std::fs::write(&file, "not json").expect("damaged file");
+        let (base_url, requests) = server(vec![SIGN_IN, OK]);
+
+        let http = DesktopHttp::open(file.clone()).expect("launch");
+        get(&http, &base_url);
+        get(&DesktopHttp::open(file).expect("next launch"), &base_url);
+
+        assert!(!requests.recv().expect("first request").contains("cookie:"));
+        assert!(
+            requests
+                .recv()
+                .expect("second request")
+                .contains("refresh-secret")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saves_cookies_readable_only_by_their_owner() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let file = cookie_file("permissions");
+        let (base_url, _requests) = server(vec![SIGN_IN]);
+
+        get(&DesktopHttp::open(file.clone()).expect("launch"), &base_url);
+
+        let mode = std::fs::metadata(file)
+            .expect("cookie file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[test]
+    fn never_returns_cookies_to_the_page() {
+        let (base_url, _requests) = server(vec![SIGN_IN]);
+        let http = DesktopHttp::open(cookie_file("page")).expect("launch");
+
+        let response = get(&http, &base_url);
+
+        let returned = serde_json::to_string(&response).expect("serialized response");
+        assert!(!returned.contains("refresh-secret"));
+    }
 
     #[test]
     fn accepts_a_relative_api_path_on_the_approved_host() {

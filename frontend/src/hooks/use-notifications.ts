@@ -13,6 +13,7 @@ import {
   type NotificationPage,
 } from "@/lib/api"
 import { trackEvent } from "@/lib/analytics"
+import { openNotificationStream } from "@/lib/notification-stream"
 import { toast } from "@/components/ui/toast"
 import { useSession } from "@/hooks/use-session"
 
@@ -234,7 +235,7 @@ export function NotificationStream() {
   }, [session.data])
 
   useEffect(() => {
-    if (!session.data || !isLeader || typeof EventSource === "undefined") {
+    if (!session.data || !isLeader) {
       return
     }
 
@@ -242,16 +243,13 @@ export function NotificationStream() {
       typeof BroadcastChannel === "undefined"
         ? null
         : new BroadcastChannel("trace.notifications")
-    const stream = new EventSource(notificationsApi.streamUrl(), {
-      withCredentials: true,
-    })
     const seen = new Set<string>()
     const refreshNotifications = () =>
       void queryClient.invalidateQueries({ queryKey: notificationsQueryKey })
-    const handleNotification = (event: MessageEvent<string>) => {
+    const handleNotification = (data: string) => {
       let notification: Notification
       try {
-        notification = JSON.parse(event.data) as Notification
+        notification = JSON.parse(data) as Notification
       } catch {
         return
       }
@@ -285,11 +283,12 @@ export function NotificationStream() {
           : {}),
       })
     }
-    stream.onopen = refreshNotifications
-    stream.addEventListener("notification", handleNotification as EventListener)
+    const stopStream = openNotificationStream(notificationsApi.streamUrl(), {
+      onOpen: refreshNotifications,
+      onNotification: handleNotification,
+    })
     return () => {
-      stream.onopen = null
-      stream.close()
+      stopStream()
       channel?.close()
     }
   }, [isLeader, navigate, queryClient, session.data])
