@@ -1,5 +1,7 @@
 mod folder_picker;
+mod local_database;
 mod telemetry;
+mod webdriver_automation;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -42,6 +44,9 @@ pub fn run() {
         },
     ];
 
+    let mut context: tauri::Context = tauri::generate_context!();
+    let automation_windows = webdriver_automation::defer_windows(context.config_mut());
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             folder_picker::pick_local_folder,
@@ -51,7 +56,8 @@ pub fn run() {
             folder_picker::apply_local_remediation,
             folder_picker::restore_local_remediation,
             telemetry::desktop_telemetry_platform,
-            telemetry::compress_desktop_telemetry
+            telemetry::compress_desktop_telemetry,
+            local_database::execute_local_transaction
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
         .plugin(tauri_plugin_deep_link::init())
@@ -63,7 +69,7 @@ pub fn run() {
                 .add_migrations("sqlite:trace.db", migrations)
                 .build(),
         )
-        .setup(|app| {
+        .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -71,8 +77,9 @@ pub fn run() {
                         .build(),
                 )?;
             }
+            webdriver_automation::open_windows(app, &automation_windows)?;
             Ok(())
         })
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while building tauri application");
 }
