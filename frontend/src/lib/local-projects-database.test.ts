@@ -38,6 +38,7 @@ describe("LocalProjectsDatabase", () => {
     const database = new LocalProjectsDatabase(Promise.resolve({
       execute: vi.fn(),
       select,
+      transaction: vi.fn(),
     }))
 
     await database.list("account-a")
@@ -49,7 +50,7 @@ describe("LocalProjectsDatabase", () => {
   it("does not resolve or revalidate another account's source mapping", async () => {
     const select = vi.fn().mockResolvedValue([])
     const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 })
-    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select, transaction: vi.fn() }))
 
     await expect(database.resolve("account-b", "source-a")).resolves.toBeNull()
     await expect(database.revalidate("account-b", "source-a")).rejects.toEqual(
@@ -70,7 +71,7 @@ describe("LocalProjectsDatabase", () => {
       last_validated_at: null,
     }])
     const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 })
-    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select, transaction: vi.fn() }))
 
     const result = await database.revalidate("account-a", "source-a")
 
@@ -89,7 +90,7 @@ describe("LocalProjectsDatabase", () => {
       last_validated_at: null,
     }])
     const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 })
-    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select, transaction: vi.fn() }))
 
     await expect(database.revalidate("account-a", "source-a")).rejects.toEqual(
       expect.objectContaining({ code: "missing", message: "missing" }) as LocalSourceValidationError,
@@ -109,7 +110,7 @@ describe("LocalProjectsDatabase", () => {
         last_validated_at: null,
       }])
       const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 })
-      const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+      const database = new LocalProjectsDatabase(Promise.resolve({ execute, select, transaction: vi.fn() }))
 
       await expect(database.revalidate("account-a", "source-a")).rejects.toEqual(
         expect.objectContaining({ code, message: code }) as LocalSourceValidationError,
@@ -120,47 +121,46 @@ describe("LocalProjectsDatabase", () => {
     },
   )
 
-  it("uses an immediate transaction and rejects an existing local project by account and path", async () => {
-    const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 })
+  it("rejects an existing local project by account and path without writing", async () => {
     const select = vi.fn().mockResolvedValue([{ id: "local:existing" }])
-    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+    const transaction = vi.fn()
+    const database = new LocalProjectsDatabase(Promise.resolve({ execute: vi.fn(), select, transaction }))
 
     await expect(database.insertLocal(localProject)).rejects.toEqual(
       expect.objectContaining({ code: "already_exists", message: "already_exists" }) as LocalProjectCreationError,
     )
 
-    expect(execute).toHaveBeenNthCalledWith(1, "BEGIN IMMEDIATE")
-    expect(execute).toHaveBeenCalledWith("ROLLBACK")
-    expect(execute.mock.calls.some(([query]) => query.includes("INSERT INTO desktop_projects"))).toBe(false)
+    expect(transaction).not.toHaveBeenCalled()
   })
 
-  it("stores the canonical path as part of a new local project insert", async () => {
-    const execute = vi.fn().mockResolvedValue({ rowsAffected: 1 })
+  it("writes a new local project and its source in one transaction", async () => {
+    const execute = vi.fn()
     const select = vi.fn().mockResolvedValue([])
-    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+    const transaction = vi.fn().mockResolvedValue(undefined)
+    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select, transaction }))
 
     await database.insertLocal(localProject)
 
-    expect(execute).toHaveBeenNthCalledWith(1, "BEGIN IMMEDIATE")
-    expect(execute.mock.calls.some(([query, values]) =>
-      query.includes("local_canonical_path") && Array.isArray(values) && values.includes("/Users/example/Device project"),
-    )).toBe(true)
-    expect(execute).toHaveBeenCalledWith("COMMIT")
+    expect(execute).not.toHaveBeenCalled()
+    expect(transaction).toHaveBeenCalledExactlyOnceWith([
+      expect.objectContaining({ query: expect.stringContaining("INSERT INTO local_sources") }),
+      expect.objectContaining({
+        query: expect.stringContaining("local_canonical_path"),
+        values: expect.arrayContaining(["/Users/example/Device project"]),
+      }),
+    ])
   })
 
   it("maps the database uniqueness constraint to a stable duplicate error", async () => {
-    const execute = vi.fn().mockImplementation(async (query: string) => {
-      if (query.includes("INSERT INTO desktop_projects")) {
-        throw new Error("UNIQUE constraint failed: desktop_projects.account_id, desktop_projects.local_canonical_path")
-      }
-      return { rowsAffected: 1 }
-    })
     const select = vi.fn().mockResolvedValue([])
-    const database = new LocalProjectsDatabase(Promise.resolve({ execute, select }))
+    // Tauri rejects with the command's error string, not an Error instance.
+    const transaction = vi.fn().mockRejectedValue(
+      "error returned from database: (code: 2067) UNIQUE constraint failed: desktop_projects.account_id, desktop_projects.local_canonical_path",
+    )
+    const database = new LocalProjectsDatabase(Promise.resolve({ execute: vi.fn(), select, transaction }))
 
     await expect(database.insertLocal(localProject)).rejects.toEqual(
       expect.objectContaining({ code: "already_exists", message: "already_exists" }) as LocalProjectCreationError,
     )
-    expect(execute).toHaveBeenCalledWith("ROLLBACK")
   })
 })
