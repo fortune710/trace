@@ -15,6 +15,11 @@ import {
   type Review,
 } from "@/lib/api"
 import { trackEvent } from "@/lib/analytics"
+import {
+  logReviewStartFailure,
+  ReviewStartError,
+  type ReviewStartStage,
+} from "@/lib/review-start-failure"
 
 export type { Review }
 
@@ -49,19 +54,29 @@ type CreateReviewInput = {
 async function provisionLocalProject(
   project: Project,
   accountId: string,
+  enterStage: (stage: ReviewStartStage) => void,
 ): Promise<{ projectId: string; canonicalPath: string; sourceId: string }> {
   if (!project.local_source_id) {
-    throw new Error("The local project source is unavailable.")
+    throw new ReviewStartError(
+      "local_source_missing",
+      "The local project source is unavailable.",
+    )
   }
 
   const database = await getLocalProjectsDatabase()
   const desktopProject = await database.get(accountId, project.id)
   if (!desktopProject || desktopProject.source.kind !== "local") {
-    throw new Error("The local project source is unavailable.")
+    throw new ReviewStartError(
+      "local_record_missing",
+      "The local project source is unavailable.",
+    )
   }
 
   if (desktopProject.source.availability !== "available") {
-    throw new Error("Reconnect the local folder before starting a review.")
+    throw new ReviewStartError(
+      "folder_unavailable",
+      "Reconnect the local folder before starting a review.",
+    )
   }
 
   if (desktopProject.source.apiProjectId) {
@@ -72,6 +87,7 @@ async function provisionLocalProject(
     }
   }
 
+  enterStage("project_registration")
   const created = await projectsApi.create({
     name: project.name,
     source: "local",
@@ -81,6 +97,7 @@ async function provisionLocalProject(
   })
   const updatedAt = new Date().toISOString()
 
+  enterStage("local_record_update")
   await database.updateLocal({
     ...desktopProject,
     source: {
@@ -109,43 +126,73 @@ export function useCreateReview() {
         source: project.source,
         agent_count: agentIds.length,
       })
-      if (project.source === "local") {
-        if (!runtime.isTauri) {
-          throw new Error("Local source reviews are available in the desktop app only.")
-        }
+      let stage: ReviewStartStage = "precheck"
+      const enterStage = (next: ReviewStartStage) => {
+        stage = next
+      }
 
-        const accountId = session.data?.user_id
-        if (!accountId) {
-          throw new Error("Sign in before starting a review.")
-        }
+      try {
+        if (project.source === "local") {
+          if (!runtime.isTauri) {
+            throw new ReviewStartError(
+              "desktop_only",
+              "Local source reviews are available in the desktop app only.",
+            )
+          }
 
-        const localProject = await provisionLocalProject(project, accountId)
-        const snapshot = await createLocalReviewSnapshot(
-          localProject.canonicalPath,
-        )
+          const accountId = session.data?.user_id
+          if (!accountId) {
+            throw new ReviewStartError(
+              "signed_out",
+              "Sign in before starting a review.",
+            )
+          }
 
-        return reviewsApi.create(
-          {
-            project_id: localProject.projectId,
-            agent_ids: agentIds,
-            local_source_snapshot: {
-              source_id: localProject.sourceId,
-              integrity_algorithm: snapshot.integrityAlgorithm,
-              digest: snapshot.digest,
+          enterStage("local_lookup")
+          const localProject = await provisionLocalProject(
+            project,
+            accountId,
+            enterStage,
+          )
+          enterStage("snapshot")
+          const snapshot = await createLocalReviewSnapshot(
+            localProject.canonicalPath,
+          )
+
+          enterStage("submit")
+          return await reviewsApi.create(
+            {
+              project_id: localProject.projectId,
+              agent_ids: agentIds,
+              local_source_snapshot: {
+                source_id: localProject.sourceId,
+                integrity_algorithm: snapshot.integrityAlgorithm,
+                digest: snapshot.digest,
+              },
+              local_source_upload: snapshot.upload,
             },
-            local_source_upload: snapshot.upload,
+            crypto.randomUUID(),
+          )
+        }
+
+        enterStage("submit")
+        return await reviewsApi.create(
+          {
+            project_id: project.api_project_id ?? project.id,
+            agent_ids: agentIds,
           },
           crypto.randomUUID(),
         )
+      } catch (error) {
+        logReviewStartFailure(error, {
+          stage,
+          source: project.source,
+          projectId: project.id,
+          agentCount: agentIds.length,
+          userId: session.data?.user_id,
+        })
+        throw error
       }
-
-      return reviewsApi.create(
-        {
-          project_id: project.api_project_id ?? project.id,
-          agent_ids: agentIds,
-        },
-        crypto.randomUUID(),
-      )
     },
     onSuccess: async (review, { project, agentIds }) => {
       trackEvent("review_create_succeeded", {

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import logging
 import re
 from collections.abc import Callable, Sequence
 from enum import Enum
@@ -47,6 +48,8 @@ from reviews.models import (
     ReviewDispatchStatus,
     ReviewStatus,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class InvalidIdempotencyKey(ValueError):
@@ -1028,6 +1031,17 @@ class ReviewService:
                                 upload["entries"], source_revision
                             )
                         except (ValueError, KeyError, TypeError) as error:
+                            logger.warning(
+                                "review_snapshot_upload_rejected",
+                                extra={
+                                    "review": {
+                                        "reason": str(error)
+                                        if isinstance(error, ValueError)
+                                        else "snapshot_entry_invalid",
+                                        "project_id": str(values["project_id"]),
+                                    }
+                                },
+                            )
                             raise ResourceConflict("snapshot_upload_invalid") from error
                     else:
                         local_files = None

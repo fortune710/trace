@@ -74,7 +74,7 @@ def test_nginx_admits_the_largest_valid_local_source_upload() -> None:
     )
     # The base64 budget enforced by the schema, then per entry a 1,024 character
     # path (up to 4 bytes each in UTF-8) plus roughly 200 bytes of JSON structure.
-    base64_budget = 5_400_000
+    base64_budget = 6_800_000
     worst_case = base64_budget + max_entries * (1_024 * 4 + 200)
 
     assert int(limit[1]) * 1024 * 1024 >= worst_case

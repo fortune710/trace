@@ -35,8 +35,14 @@ type NativeSnapshotError = {
 }
 
 export class LocalSourceSnapshotError extends Error {
-  constructor(message = "The local source could not be captured safely.") {
+  readonly reason: string
+
+  constructor(
+    message = "The local source could not be captured safely.",
+    reason = "snapshot_failed",
+  ) {
     super(message)
+    this.reason = reason
     this.name = "LocalSourceSnapshotError"
   }
 }
@@ -68,9 +74,12 @@ export async function createLocalReviewSnapshot(
     })
   } catch (error) {
     if ((error as NativeSnapshotError | null)?.code === "snapshot_upload_too_large") {
-      throw new LocalSourceSnapshotError("The local snapshot exceeds the upload limits: 3,000 entries, 256 KB per file, and 4 MB total.")
+      throw new LocalSourceSnapshotError("The local snapshot exceeds the upload limits: 3,000 entries, 256 KB per file, and 5 MB total.", "snapshot_upload_too_large")
     }
-    throw new LocalSourceSnapshotError()
+    throw new LocalSourceSnapshotError(
+      undefined,
+      (error as NativeSnapshotError | null)?.code,
+    )
   }
 }
 
