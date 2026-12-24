@@ -2,6 +2,9 @@ import { Link, useParams } from "react-router-dom";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+import { trackEvent } from "@/lib/analytics";
+import { useTrackEntityOpened } from "@/hooks/use-track-entity-opened";
+
 import { FindingDetailsPageSkeleton } from "@/components/findings/finding-details-page-skeleton";
 import { CodingAgentPrompt } from "@/components/findings/coding-agent-prompt";
 import { FindingIssueActions } from "@/components/findings/finding-issue-actions";
@@ -78,6 +81,17 @@ export function FindingDetailsPage() {
   const sourceFilesForFinding = finding.data?.source_location
     ? sourceFiles(finding.data.source_location)
     : [];
+
+  const openedFinding = finding.data;
+  useTrackEntityOpened(openedFinding?.id, () => {
+    if (!openedFinding) return;
+    trackEvent("finding_opened", {
+      finding_id: openedFinding.id,
+      review_id: openedFinding.review_id,
+      severity: openedFinding.severity,
+      status: openedFinding.status,
+    });
+  });
 
   return (
     <AppShell>
@@ -157,7 +171,7 @@ export function FindingDetailsPage() {
                 />
               </div>
             </div>
-            <p className="mt-5 whitespace-pre-wrap text-sm text-muted-foreground">
+            <p className="ph-no-capture mt-5 whitespace-pre-wrap text-sm text-muted-foreground">
               {finding.data.explanation}
             </p>
             <dl className="mt-6 grid gap-5 text-sm">
@@ -181,7 +195,7 @@ export function FindingDetailsPage() {
               {finding.data.evidence ? (
                 <div>
                   <dt className="text-muted-foreground">Evidence</dt>
-                  <dd className="mt-1 text-sm leading-6 [&_a]:text-link [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_p]:not-last:mb-3 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted/50 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5">
+                  <dd className="ph-no-capture mt-1 text-sm leading-6 [&_a]:text-link [&_a]:underline [&_a]:underline-offset-4 [&_code]:rounded-sm [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_ol]:list-decimal [&_ol]:space-y-1 [&_ol]:pl-5 [&_p]:not-last:mb-3 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-muted/50 [&_pre]:p-3 [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_ul]:list-disc [&_ul]:space-y-1 [&_ul]:pl-5">
                     <ReactMarkdown remarkPlugins={[remarkGfm]}>
                       {finding.data.evidence}
                     </ReactMarkdown>
@@ -208,7 +222,7 @@ export function FindingDetailsPage() {
               {finding.data.recommendation ? (
                 <div>
                   <dt className="text-muted-foreground">Recommendation</dt>
-                  <dd className="mt-1 whitespace-pre-wrap">
+                  <dd className="ph-no-capture mt-1 whitespace-pre-wrap">
                     {finding.data.recommendation}
                   </dd>
                 </div>

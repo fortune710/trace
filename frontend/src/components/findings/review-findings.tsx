@@ -155,7 +155,7 @@ export function FindingCard({
           {finding.status}
         </Badge>
       </div>
-      <p className="mt-3 text-sm text-muted-foreground">
+      <p className="ph-no-capture mt-3 text-sm text-muted-foreground">
         {finding.explanation}
       </p>
       <dl className="mt-4 grid gap-2 text-sm">

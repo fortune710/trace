@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from uuid import UUID
 
+import pytest
+
 from auth.credentials import EncryptedCredential
 from auth.email_delivery import (
     EmailJob,
     EmailJobConsumer,
     RetryableEmailDeliveryError,
+    _email_content,
 )
 from auth.models import EmailDeliveryKind, EmailDeliveryStatus
 from auth.queueing import (
@@ -256,3 +259,29 @@ def test_broker_failure_returns_the_original_message_to_the_work_queue() -> None
     assert store.retries == []
     assert channel.acks == []
     assert channel.nacks == [(10, True)]
+
+
+# The frontend routes these paths in frontend/src/app/App.tsx. Links already sent
+# depend on them, so a path change must keep the old route working.
+@pytest.mark.parametrize(
+    ("kind", "path"),
+    [
+        (EmailDeliveryKind.VERIFICATION, "/auth/verify"),
+        (EmailDeliveryKind.PASSWORD_RECOVERY, "/auth/reset-password"),
+    ],
+)
+def test_email_links_to_the_routed_path_with_the_token_in_the_fragment(
+    kind: EmailDeliveryKind, path: str
+) -> None:
+    _, _, body = _email_content(
+        kind,
+        {
+            "email": "student@example.test",
+            "token": "token/with+reserved",
+            "destination": "https://trace.example.test/",
+        },
+    )
+
+    assert body.endswith(
+        f"https://trace.example.test{path}#token=token%2Fwith%2Breserved"
+    )

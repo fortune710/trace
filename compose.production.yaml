@@ -33,8 +33,8 @@ services:
     image: nginx:1.30.6-alpine
     entrypoint: ["/bin/sh", "/etc/nginx/trace/start.sh"]
     ports:
-      - "80:8080"
-      - "443:8443"
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18443:8443"
     volumes:
       - ./config/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./config/nginx:/etc/nginx/trace:ro
@@ -115,6 +115,8 @@ services:
       AUDIT_USERNAME: ${AUDIT_USERNAME:?Set AUDIT_USERNAME}
       AUDIT_PASSWORD: ${AUDIT_PASSWORD:?Set AUDIT_PASSWORD}
       AUDIT_ROOT_STATE_DIR: /var/lib/trace-audit
+      SKILLS_SH_PROXY_URL: ${SKILLS_SH_PROXY_URL:-}
+      SKILLS_SH_PROXY_SECRET: ${SKILLS_SH_PROXY_SECRET:-}
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
     ports:
@@ -371,6 +373,8 @@ services:
       AGENT_GOOGLE_API_KEY: ${AGENT_GOOGLE_API_KEY:-}
       AGENT_XAI_API_KEY: ${AGENT_XAI_API_KEY:-}
       TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+      SKILLS_SH_PROXY_URL: ${SKILLS_SH_PROXY_URL:-}
+      SKILLS_SH_PROXY_SECRET: ${SKILLS_SH_PROXY_SECRET:-}
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
     secrets:
