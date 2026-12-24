@@ -1,11 +1,12 @@
 //! Lets msedgedriver attach to debug builds on Windows.
 //!
-//! msedgedriver asks WebView2 to open its debugging port through `WEBVIEW2_*`
-//! environment variables. Current WebView2 runtimes ignore them for this app,
-//! and session creation fails with "DevToolsActivePort file doesn't exist".
-//! Passing the same values through the WebView2 API makes the port open.
+//! msedgedriver asks WebView2 to open its debugging port through the
+//! `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` environment variable. WebView2
+//! drops it because wry supplies browser arguments of its own, and session
+//! creation fails with "DevToolsActivePort file doesn't exist". Passing the
+//! value through the WebView2 API makes the port open.
 
-use std::{env, path::PathBuf};
+use std::env;
 
 use tauri::{App, Config, WebviewWindowBuilder, utils::config::WindowConfig};
 
@@ -30,19 +31,15 @@ pub fn defer_windows(config: &mut Config) -> Vec<WindowConfig> {
     deferred
 }
 
-/// Opens the deferred windows with the settings msedgedriver asked for.
+/// Opens the deferred windows with the browser arguments msedgedriver asked for.
 pub fn open_windows(app: &App, windows: &[WindowConfig]) -> tauri::Result<()> {
     let browser_args = env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok();
-    let data_directory = env::var_os("WEBVIEW2_USER_DATA_FOLDER").map(PathBuf::from);
 
     for window in windows {
         let mut builder = WebviewWindowBuilder::from_config(app.handle(), window)?;
         if let Some(browser_args) = &browser_args {
             builder =
                 builder.additional_browser_args(&format!("{DEFAULT_BROWSER_ARGS} {browser_args}"));
-        }
-        if let Some(data_directory) = &data_directory {
-            builder = builder.data_directory(data_directory.clone());
         }
         builder.build()?;
     }

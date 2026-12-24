@@ -94,7 +94,12 @@ export class WebDriverClient {
 
   async click(using: "css selector" | "xpath", value: string) {
     const element = await this.find(using, value)
-    await this.request(this.sessionPath(`/element/${elementId(element)}/click`), { method: "POST" })
+    // W3C requires a JSON body even without parameters, and msedgedriver enforces it.
+    await this.request(this.sessionPath(`/element/${elementId(element)}/click`), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    })
   }
 
   async type(using: "css selector" | "xpath", value: string, text: string) {
