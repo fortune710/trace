@@ -32,7 +32,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Skip direct deployment when this push includes migrations
+      - name: Skip direct deployment for migration or frontend-only pushes
         id: route
         env:
           GH_TOKEN: ${{ github.token }}
@@ -53,8 +53,12 @@ jobs:
             exit 0
           fi
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]] || exit 1
-          changed_files="$(git diff --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
+          # --no-renames lists both sides of a move, so a file leaving backend/ counts.
+          changed_files="$(git diff --no-renames --name-only "$BEFORE_SHA" "$GITHUB_SHA")"
           if grep -q '^backend/alembic/versions/' <<< "$changed_files"; then
+            echo 'deploy=false' >> "$GITHUB_OUTPUT"
+          elif ! grep -qv '^frontend/' <<< "$changed_files"; then
+            # Vercel deploys the frontend; the VPS has nothing to update.
             echo 'deploy=false' >> "$GITHUB_OUTPUT"
           else
             echo 'deploy=true' >> "$GITHUB_OUTPUT"
