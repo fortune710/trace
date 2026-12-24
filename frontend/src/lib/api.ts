@@ -591,7 +591,10 @@ async function request<T>(
 
   const response = isTauri()
     ? await (async () => {
-        const result = await desktopRequest(path, { ...init, headers })
+        const desktopInit: RequestInit = { ...init, headers }
+        // Rust keeps no HTTP cache, so there is nothing for this to control.
+        delete desktopInit.cache
+        const result = await desktopRequest(path, desktopInit)
         return new Response(result.status === 204 ? null : result.body, {
           status: result.status,
           headers: {
