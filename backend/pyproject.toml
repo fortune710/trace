@@ -29,6 +29,9 @@ dependencies = [
     "tree-sitter-javascript>=0.25,<0.26",
     "tree-sitter-typescript>=0.23,<0.24",
     "python-multipart>=0.0.33",
+    # Patched Trail of Bits fork of orjson, which has unpatched memory-safety
+    # advisories. The "orjson" extra keeps `import orjson` working.
+    "meteorjson[orjson]>=3.13.0",
 ]
 
 [dependency-groups]
@@ -38,6 +41,9 @@ dev = [
     "pytest>=9.1.1",
     "ruff>=0.16.10",
 ]
+
+[tool.uv]
+exclude-dependencies = ["orjson"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
