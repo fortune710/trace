@@ -102,6 +102,10 @@ async function withDesktopDriver(
   try {
     await callback(desktopDriver.client)
   } catch (error) {
+    // The screenshot needs a CI artifact download, so log the page as well.
+    const url = await desktopDriver.client.currentUrl().catch(() => "unknown")
+    const body = await desktopDriver.client.text("css selector", "body").catch(() => "unavailable")
+    console.error(`Scenario ${scenario} failed at ${url}\n${body}`)
     await desktopDriver.client
       .screenshot(testResultsDirectory, `desktop-${scenario}-failure.png`)
       .catch(() => undefined)

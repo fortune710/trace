@@ -130,7 +130,12 @@ export class WebDriverClient {
     await writeFile(path.join(directory, name), Buffer.from(screenshot, "base64"))
   }
 
-  async waitFor<T>(operation: () => Promise<T>, predicate: (value: T) => boolean, timeoutMilliseconds = 30_000) {
+  async waitFor<T>(
+    operation: () => Promise<T>,
+    predicate: (value: T) => boolean,
+    description = "condition",
+    timeoutMilliseconds = 30_000,
+  ) {
     const deadline = Date.now() + timeoutMilliseconds
     let lastError: unknown
 
@@ -144,15 +149,19 @@ export class WebDriverClient {
       await new Promise((resolve) => setTimeout(resolve, 200))
     }
 
-    throw new Error(`WebDriver condition timed out${lastError ? `: ${String(lastError)}` : ""}`)
+    throw new Error(`WebDriver timed out waiting for ${description}${lastError ? `: ${String(lastError)}` : ""}`)
   }
 
   async waitForElement(using: "css selector" | "xpath", value: string) {
-    return this.waitFor(() => this.find(using, value), () => true)
+    return this.waitFor(() => this.find(using, value), () => true, `element ${value}`)
   }
 
   async waitForText(using: "css selector" | "xpath", value: string, expectedText: string) {
-    return this.waitFor(() => this.text(using, value), (text) => text.includes(expectedText))
+    return this.waitFor(
+      () => this.text(using, value),
+      (text) => text.includes(expectedText),
+      `"${expectedText}" in ${value}`,
+    )
   }
 
   async close() {
