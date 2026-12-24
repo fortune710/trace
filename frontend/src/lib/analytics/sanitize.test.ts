@@ -17,6 +17,17 @@ describe("analytics sanitize", () => {
     )
   })
 
+  it("redacts sensitive params from URL fragments", () => {
+    expect(
+      sanitizeUrl("https://trace.app/auth/reset-password#token=abc"),
+    ).toBe(
+      `https://trace.app/auth/reset-password#token=${encodeURIComponent(REDACTED)}`,
+    )
+    expect(sanitizeUrl("https://trace.app/#features")).toBe(
+      "https://trace.app/#features",
+    )
+  })
+
   it("scrubs secret-looking substrings including credential assignments", () => {
     expect(scrubString("Authorization Bearer sk-live-secret")).toContain(REDACTED)
     expect(scrubString("password=hunter2")).toBe(REDACTED)

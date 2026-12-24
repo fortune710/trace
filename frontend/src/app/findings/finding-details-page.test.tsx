@@ -164,6 +164,18 @@ describe("FindingDetailsPage", () => {
     ).toBeTruthy();
   });
 
+  it("keeps finding text out of analytics capture", () => {
+    renderPage();
+
+    for (const text of [
+      finding.explanation,
+      "Unsafe input",
+      "Allow only trusted relative destinations.",
+    ]) {
+      expect(screen.getByText(text).closest(".ph-no-capture")).toBeTruthy();
+    }
+  });
+
   it.each([
     ["open", "Open", "bg-white"],
     ["accepted", "Accepted", "bg-green-500/15"],

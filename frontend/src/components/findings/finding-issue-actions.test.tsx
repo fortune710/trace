@@ -120,6 +120,7 @@ describe("FindingIssueActions", () => {
 
     expect(screen.getByRole("dialog")).toBeTruthy()
     expect(screen.getByText("Unsafe redirect")).toBeTruthy()
+    expect(screen.getByText("## Finding").closest(".ph-no-capture")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Create issue" }))
     expect(mutate).toHaveBeenCalledWith("github", expect.any(Object))
     expect(mockedUseCreateRemediationIssue).toHaveBeenCalledWith(

@@ -370,7 +370,7 @@ export function FindingIssueActions({
                 <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Description
                 </p>
-                <pre className="mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/20 p-3 font-mono text-xs leading-5">
+                <pre className="ph-no-capture mt-1 max-h-72 overflow-auto whitespace-pre-wrap rounded-md border border-border bg-muted/20 p-3 font-mono text-xs leading-5">
                   {preview.data.body_markdown}
                 </pre>
               </div>

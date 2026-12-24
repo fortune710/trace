@@ -129,6 +129,9 @@ describe("ReviewFindings", () => {
     }, true, false)
     expect(screen.getByText("Missing authorization check")).toBeTruthy()
     expect(screen.getByText("Security Scout")).toBeTruthy()
+    expect(
+      screen.getByText(finding.explanation).closest(".ph-no-capture"),
+    ).toBeTruthy()
     for (const name of ["Category", "Severity", "Status", "Reviewer"]) {
       expect(screen.getByRole("combobox", { name }).className).toContain(
         "rounded-sm",
