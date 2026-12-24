@@ -7,6 +7,7 @@ import { useTrackEntityOpened } from "@/hooks/use-track-entity-opened"
 import { ReviewSubmissionDialog } from "@/components/reviews/review-submission-dialog"
 import { clearFindingSearchParams } from "@/components/findings/finding-search-params"
 import { ReviewFindings } from "@/components/findings/review-findings"
+import { FolderAccessNotice } from "@/components/projects/folder-access-notice"
 import { ProjectIssueTracking } from "@/components/projects/project-issue-tracking"
 import {
   ProjectActivitySkeleton,
@@ -333,6 +334,8 @@ export function ProjectDetailsPage() {
                 Start review
               </Button>
             </div>
+
+            <FolderAccessNotice project={project.data} />
 
             <dl
               className="mt-8 grid grid-cols-1 gap-x-6 gap-y-5 text-sm sm:grid-cols-2 md:grid-cols-4"

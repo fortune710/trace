@@ -1,12 +1,14 @@
 use std::{
     fs,
-    io::{self, BufReader, Write},
+    io::{self, BufReader},
     path::PathBuf,
     sync::{Mutex, MutexGuard, PoisonError},
 };
 
 use cookie_store::{CookieStore, RawCookie, serde::json};
 use reqwest::{Url, header::HeaderValue};
+
+use crate::private_file;
 
 /// The API's session cookies, saved so the user stays signed in after a restart.
 ///
@@ -34,22 +36,10 @@ impl SessionCookies {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Replaces the file in one step, readable only by its owner.
     fn save(&self, store: &CookieStore) -> io::Result<()> {
-        if let Some(directory) = self.path.parent() {
-            fs::create_dir_all(directory)?;
-        }
-
-        let temporary = self.path.with_extension("json.tmp");
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-
-        let mut file = options.open(&temporary)?;
-        json::save(store, &mut file).map_err(io::Error::other)?;
-        file.flush()?;
-        fs::rename(temporary, &self.path)
+        let mut contents = Vec::new();
+        json::save(store, &mut contents).map_err(io::Error::other)?;
+        private_file::write(&self.path, &contents)
     }
 }
 

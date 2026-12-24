@@ -34,6 +34,9 @@ type NativeSnapshotError = {
   code?: string
 }
 
+export const folderAccessMessage =
+  "Trace no longer has access to this folder. Choose Reconnect folder on the project page, then try again."
+
 export class LocalSourceSnapshotError extends Error {
   readonly reason: string
 
@@ -96,6 +99,9 @@ export async function applyLocalRemediation(
     })
   } catch (error) {
     const code = (error as NativeSnapshotError | null)?.code
+    if (code === "access_not_granted") {
+      throw new LocalSourceSnapshotError(folderAccessMessage, code)
+    }
     if (code === "invalid_diff" || code === "source_changed") {
       throw new LocalSourceSnapshotError()
     }

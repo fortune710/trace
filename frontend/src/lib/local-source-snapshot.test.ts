@@ -118,4 +118,12 @@ describe("local source snapshots", () => {
       ],
     })
   })
+
+  it("says how to restore folder access when applying a change", async () => {
+    mockedInvoke.mockRejectedValueOnce({ code: "access_not_granted" })
+
+    await expect(
+      applyLocalRemediation("/Users/example/project", "remediation-a", {} as never),
+    ).rejects.toThrow("Reconnect folder")
+  })
 })

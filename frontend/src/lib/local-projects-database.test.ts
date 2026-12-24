@@ -163,4 +163,36 @@ describe("LocalProjectsDatabase", () => {
       expect.objectContaining({ code: "already_exists", message: "already_exists" }) as LocalProjectCreationError,
     )
   })
+
+  function databaseWithSource(pathStillUsed: boolean) {
+    const select = vi.fn(async (query: string) => {
+      if (query.startsWith("SELECT canonical_path FROM local_sources")) {
+        return [{ canonical_path: "/Users/example/Device project" }]
+      }
+      if (query.startsWith("SELECT source_id FROM local_sources WHERE canonical_path")) {
+        return pathStillUsed ? [{ source_id: "source-b" }] : []
+      }
+      return []
+    })
+
+    return new LocalProjectsDatabase(Promise.resolve({
+      execute: vi.fn(),
+      select: select as never,
+      transaction: vi.fn(),
+    }))
+  }
+
+  it("stops restoring a folder that nothing uses any more", async () => {
+    await databaseWithSource(false).disconnect("account-a", "source-a")
+
+    expect(mockedInvoke).toHaveBeenCalledWith("forget_local_folder", {
+      canonicalPath: "/Users/example/Device project",
+    })
+  })
+
+  it("keeps restoring a folder that another project still uses", async () => {
+    await databaseWithSource(true).disconnect("account-a", "source-a")
+
+    expect(mockedInvoke).not.toHaveBeenCalled()
+  })
 })

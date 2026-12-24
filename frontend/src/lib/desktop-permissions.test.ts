@@ -25,4 +25,18 @@ describe("desktop permissions", () => {
       ]),
     )
   })
+
+  it("keeps page scripts from reading the saved folder access", () => {
+    const fileScope = permissions.find(
+      (permission) =>
+        typeof permission !== "string" && permission.identifier === "fs:scope",
+    ) as Exclude<Permission, string> | undefined
+
+    expect(fileScope?.deny).toEqual(
+      expect.arrayContaining([
+        { path: "$APPDATA/granted-folders.json" },
+        { path: "$APPDATA/granted-folders.json.tmp" },
+      ]),
+    )
+  })
 })

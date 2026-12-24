@@ -13,7 +13,9 @@
       "identifier": "fs:scope",
       "deny": [
         { "path": "$APPDATA/session-cookies.json" },
-        { "path": "$APPDATA/session-cookies.json.tmp" }
+        { "path": "$APPDATA/session-cookies.json.tmp" },
+        { "path": "$APPDATA/granted-folders.json" },
+        { "path": "$APPDATA/granted-folders.json.tmp" }
       ]
     },
     "shell:default",

@@ -142,6 +142,8 @@ async function run() {
   await writeFile(filePath, "not a directory")
   await mkdir(testResultsDirectory, { recursive: true })
 
+  let remediationProjectUrl = ""
+
   try {
     buildDesktopApplication(api.baseUrl)
 
@@ -183,6 +185,7 @@ async function run() {
         await driver.type("css selector", "#project-name", "Desktop E2E project")
         await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Create project']")
         await driver.waitForText("css selector", "body", "Start review")
+        remediationProjectUrl = await driver.currentUrl()
         await driver.click("xpath", "//button[normalize-space(.)='Start review']")
         await driver.waitForElement("css selector", "#review-agent-agent-desktop-e2e")
         await driver.click("css selector", "#review-agent-agent-desktop-e2e")
@@ -237,6 +240,25 @@ async function run() {
           assert.match(file.source_hash, /^[a-f0-9]{64}$/)
           assert.match(file.applied_hash, /^[a-f0-9]{64}$/)
         }
+      },
+    )
+
+    // A new app process, with no folder picked in it, must still be able to
+    // read the folder chosen before.
+    await withDesktopDriver(
+      "__cancel__",
+      "local-review-after-restart",
+      testResultsDirectory,
+      async (driver) => {
+        await driver.waitForText("css selector", "body", "Projects")
+        await driver.navigate(remediationProjectUrl)
+        await driver.waitForElement("xpath", "//button[normalize-space(.)='Start review']")
+        await driver.click("xpath", "//button[normalize-space(.)='Start review']")
+        await driver.waitForElement("css selector", "#review-agent-agent-desktop-e2e")
+        assert.equal(await driver.has("xpath", "//button[normalize-space(.)='Reconnect folder']"), false)
+        await driver.click("css selector", "#review-agent-agent-desktop-e2e")
+        await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Start review']")
+        await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/reviews/review-desktop-e2e"))
       },
     )
 
