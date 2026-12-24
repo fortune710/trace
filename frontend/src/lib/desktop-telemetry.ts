@@ -20,6 +20,7 @@ type DesktopTelemetryDependencies = {
 
 export type DesktopTelemetryEvent =
   | "api.request.failed"
+  | "review.start.failed"
   | "local_remediation.apply.started"
   | "local_remediation.apply.succeeded"
   | "local_remediation.apply.failed"
@@ -35,6 +36,7 @@ export type DesktopTelemetryEntry = {
   serverRequestId?: string
   errorCode?: string
   httpStatus?: number
+  stage?: string
 }
 
 const databasePath = "sqlite:trace.db"
@@ -82,6 +84,7 @@ export function createDesktopTelemetry(
       server_request_id: entry.serverRequestId ?? null,
       error_code: entry.errorCode ?? null,
       http_status: entry.httpStatus ?? null,
+      ...(entry.stage ? { stage: entry.stage } : {}),
     })
     const logData = await dependencies.compress(payload)
 

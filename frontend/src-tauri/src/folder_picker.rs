@@ -27,6 +27,14 @@ pub enum FolderPickerErrorCode {
     ValidationFailed,
     SnapshotFailed,
     SnapshotUploadTooLarge,
+    SnapshotTooManyEntries,
+    SnapshotFolderUnreadable,
+    SnapshotAccessNotGranted,
+    SnapshotSymlink,
+    SnapshotUnsupportedEntry,
+    SnapshotReadFailed,
+    SnapshotCopyFailed,
+    SnapshotSourceChanged,
     InvalidDiff,
     SourceChanged,
     ApplyFailed,
@@ -82,7 +90,7 @@ pub struct NativeLocalSourceUpload {
 }
 
 const MAX_UPLOADED_FILE_BYTES: u64 = 256_000;
-const MAX_UPLOADED_TOTAL_BYTES: usize = 4_000_000;
+const MAX_UPLOADED_TOTAL_BYTES: usize = 5_000_000;
 
 /// Git's heuristic plus UTF-8: reviewers can only read UTF-8 text.
 fn is_binary(bytes: &[u8]) -> bool {
@@ -106,7 +114,7 @@ fn snapshot_upload(
         }
         if entries.len() == 3000 {
             return Err(FolderPickerError {
-                code: FolderPickerErrorCode::SnapshotUploadTooLarge,
+                code: FolderPickerErrorCode::SnapshotTooManyEntries,
             });
         }
         if entry.file_type().is_symlink() {
@@ -296,6 +304,10 @@ pub fn validate_folder(path: &Path) -> Result<NativeFolderSelection, FolderPicke
     })
 }
 
+fn snapshot_failure(code: FolderPickerErrorCode) -> FolderPickerError {
+    validation_error(code)
+}
+
 fn snapshot_error() -> FolderPickerError {
     validation_error(FolderPickerErrorCode::SnapshotFailed)
 }
@@ -314,50 +326,80 @@ fn encode_record(hasher: &mut Sha256, marker: u8, path: &str, digest: Option<[u8
 }
 
 fn digest_file(path: &Path) -> Result<[u8; 32], FolderPickerError> {
-    let before = fs::metadata(path).map_err(|_| snapshot_error())?;
+    let before = fs::metadata(path)
+        .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotReadFailed))?;
     #[cfg(test)]
     run_snapshot_read_hook(path);
-    let mut file = fs::File::open(path).map_err(|_| snapshot_error())?;
+    let mut file = fs::File::open(path)
+        .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotReadFailed))?;
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 65_536];
     loop {
-        let count = file.read(&mut buffer).map_err(|_| snapshot_error())?;
+        let count = file
+            .read(&mut buffer)
+            .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotReadFailed))?;
         if count == 0 {
             break;
         }
         hasher.update(&buffer[..count]);
     }
-    let after = fs::metadata(path).map_err(|_| snapshot_error())?;
+    let after = fs::metadata(path)
+        .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotReadFailed))?;
     if before.len() != after.len() || before.modified().ok() != after.modified().ok() {
-        return Err(snapshot_error());
+        return Err(snapshot_failure(FolderPickerErrorCode::SnapshotReadFailed));
     }
     Ok(hasher.finalize().into())
 }
 
+/// Walks the files a local review covers. Skips dependency folders, directories
+/// whose name starts with "." (except `.github`), `.github/skills`, and anything
+/// Git ignores. The rules come only from the folder itself, so a copied snapshot
+/// walks the same way as its source.
+fn walk_source(root: &Path) -> ignore::Walk {
+    ignore::WalkBuilder::new(root)
+        .standard_filters(false)
+        .git_ignore(true)
+        .git_exclude(true)
+        .require_git(false)
+        .follow_links(false)
+        .filter_entry(|entry| {
+            let is_directory = entry.file_type().is_some_and(|kind| kind.is_dir());
+            entry.file_name().to_str().is_some_and(|name| {
+                let hidden = is_directory && name.starts_with('.') && name != ".github";
+                let github_skills = is_directory
+                    && name == "skills"
+                    && entry
+                        .path()
+                        .parent()
+                        .is_some_and(|parent| parent.ends_with(".github"));
+                !EXCLUDED_DIRECTORIES.contains(&name) && !hidden && !github_skills
+            })
+        })
+        .build()
+}
+
 fn capture_snapshot(path: &Path) -> Result<NativeSourceSnapshot, FolderPickerError> {
-    let root = fs::canonicalize(path).map_err(|_| snapshot_error())?;
+    let root = fs::canonicalize(path)
+        .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotFolderUnreadable))?;
     if !fs::metadata(&root).map_err(|_| snapshot_error())?.is_dir() {
         return Err(snapshot_error());
     }
 
     let mut entries = Vec::new();
-    for entry in WalkDir::new(&root)
-        .follow_links(false)
-        .into_iter()
-        .filter_entry(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .is_some_and(|name| !EXCLUDED_DIRECTORIES.contains(&name))
-        })
-    {
-        let entry = entry.map_err(|_| snapshot_error())?;
+    for entry in walk_source(&root) {
+        let entry =
+            entry.map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotReadFailed))?;
         if entry.path() == root {
             continue;
         }
-        let file_type = entry.file_type();
-        if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
-            return Err(snapshot_error());
+        let file_type = entry.file_type().ok_or_else(snapshot_error)?;
+        if file_type.is_symlink() {
+            return Err(snapshot_failure(FolderPickerErrorCode::SnapshotSymlink));
+        }
+        if !file_type.is_dir() && !file_type.is_file() {
+            return Err(snapshot_failure(
+                FolderPickerErrorCode::SnapshotUnsupportedEntry,
+            ));
         }
         let relative = entry
             .path()
@@ -399,21 +441,12 @@ fn copy_source_snapshot(
     fs::create_dir_all(destination_root).map_err(|_| snapshot_error())?;
 
     let copy_result = (|| -> Result<(), FolderPickerError> {
-        for entry in WalkDir::new(&source_root)
-            .follow_links(false)
-            .into_iter()
-            .filter_entry(|entry| {
-                entry
-                    .file_name()
-                    .to_str()
-                    .is_some_and(|name| !EXCLUDED_DIRECTORIES.contains(&name))
-            })
-        {
+        for entry in walk_source(&source_root) {
             let entry = entry.map_err(|_| snapshot_error())?;
             if entry.path() == source_root {
                 continue;
             }
-            let file_type = entry.file_type();
+            let file_type = entry.file_type().ok_or_else(snapshot_error)?;
             if file_type.is_symlink() || (!file_type.is_dir() && !file_type.is_file()) {
                 return Err(snapshot_error());
             }
@@ -430,7 +463,8 @@ fn copy_source_snapshot(
             } else {
                 let parent = destination.parent().ok_or_else(snapshot_error)?;
                 fs::create_dir_all(parent).map_err(|_| snapshot_error())?;
-                fs::copy(entry.path(), destination).map_err(|_| snapshot_error())?;
+                fs::copy(entry.path(), destination)
+                    .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotCopyFailed))?;
             }
         }
         Ok(())
@@ -442,7 +476,9 @@ fn copy_source_snapshot(
     let copied = capture_snapshot(destination_root)?;
     if copied.digest != expected.digest {
         let _ = fs::remove_dir_all(destination_root);
-        return Err(snapshot_error());
+        return Err(snapshot_failure(
+            FolderPickerErrorCode::SnapshotSourceChanged,
+        ));
     }
     Ok(copied)
 }
@@ -1069,9 +1105,12 @@ pub fn create_local_review_snapshot(
         return Err(snapshot_error());
     }
     let app_data = app.path().app_data_dir().map_err(|_| snapshot_error())?;
-    let source_root = fs::canonicalize(&canonical_path).map_err(|_| snapshot_error())?;
+    let source_root = fs::canonicalize(&canonical_path)
+        .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotFolderUnreadable))?;
     if !app.fs_scope().is_allowed(&source_root) {
-        return Err(snapshot_error());
+        return Err(snapshot_failure(
+            FolderPickerErrorCode::SnapshotAccessNotGranted,
+        ));
     }
     let destination = app_data.join("local-review-snapshots").join(&snapshot_id);
     let snapshot = copy_source_snapshot(Path::new(&canonical_path), &destination)?;
@@ -1268,6 +1307,43 @@ mod tests {
     static WRITE_HOOK_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
+    fn snapshot_skips_dot_directories_and_gitignored_files() {
+        let root = temporary_directory();
+        let destination = temporary_directory().join("copy");
+        for path in [
+            ".agents/skills/a.md",
+            ".github/workflows/ci.yml",
+            ".github/skills/b.md",
+            "app/skills/c.ts",
+            "dist/out.js",
+            "app/secret.log",
+            "app/main.ts",
+            ".env.example",
+        ] {
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "x").unwrap();
+        }
+        fs::write(&root.join(".gitignore"), "dist/\n").unwrap();
+        fs::write(&root.join("app/.gitignore"), "*.log\n").unwrap();
+
+        super::copy_source_snapshot(&root, &destination).unwrap();
+
+        for path in [
+            "app/main.ts",
+            "app/skills/c.ts",
+            ".github/workflows/ci.yml",
+            ".env.example",
+            ".gitignore",
+        ] {
+            assert!(destination.join(path).exists(), "{path}");
+        }
+        for path in [".agents", ".github/skills", "dist", "app/secret.log"] {
+            assert!(!destination.join(path).exists(), "{path}");
+        }
+    }
+
+    #[test]
     fn snapshot_upload_is_relative_sorted_and_bounded() {
         let root = temporary_directory();
         fs::create_dir_all(root.join("src")).unwrap();
@@ -1359,7 +1435,7 @@ mod tests {
     #[test]
     fn snapshot_upload_still_bounds_the_total_uploaded_text() {
         let root = temporary_directory();
-        for index in 0..17 {
+        for index in 0..21 {
             fs::write(root.join(format!("file{index}.txt")), vec![b'x'; 250_000]).unwrap();
         }
         let snapshot = capture_snapshot(&root).unwrap();
@@ -1810,7 +1886,7 @@ mod tests {
 
         let error = capture_snapshot(&directory).expect_err("symlink should fail");
 
-        assert!(matches!(error.code, FolderPickerErrorCode::SnapshotFailed));
+        assert!(matches!(error.code, FolderPickerErrorCode::SnapshotSymlink));
         fs::remove_dir_all(directory).expect("temporary directory cleanup");
     }
 
@@ -1826,7 +1902,7 @@ mod tests {
 
         let error = capture_snapshot(&directory).expect_err("symlink should fail");
 
-        assert!(matches!(error.code, FolderPickerErrorCode::SnapshotFailed));
+        assert!(matches!(error.code, FolderPickerErrorCode::SnapshotSymlink));
         fs::remove_dir_all(directory).expect("temporary directory cleanup");
     }
 
@@ -1850,7 +1926,7 @@ mod tests {
         fs::set_permissions(&unreadable_file, original_permissions).expect("restore read");
         assert!(matches!(
             unreadable.code,
-            FolderPickerErrorCode::SnapshotFailed
+            FolderPickerErrorCode::SnapshotReadFailed
         ));
         fs::remove_dir_all(unreadable_directory).expect("unreadable directory cleanup");
 
@@ -1868,7 +1944,7 @@ mod tests {
 
         assert!(matches!(
             special.code,
-            FolderPickerErrorCode::SnapshotFailed
+            FolderPickerErrorCode::SnapshotUnsupportedEntry
         ));
         fs::remove_dir_all(special_directory).expect("special directory cleanup");
     }
@@ -1914,7 +1990,10 @@ mod tests {
         let error = capture_snapshot(&directory).expect_err("changed source");
 
         *snapshot_read_hook().lock().expect("snapshot hook lock") = None;
-        assert!(matches!(error.code, FolderPickerErrorCode::SnapshotFailed));
+        assert!(matches!(
+            error.code,
+            FolderPickerErrorCode::SnapshotReadFailed
+        ));
         fs::remove_dir_all(directory).expect("temporary directory cleanup");
     }
 

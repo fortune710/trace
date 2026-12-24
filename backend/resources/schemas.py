@@ -361,7 +361,7 @@ class LocalSourceUpload(RequestModel):
 
     @model_validator(mode="after")
     def validate_encoded_size(self) -> LocalSourceUpload:
-        if sum(len(entry.content_base64 or "") for entry in self.entries) > 5_400_000:
+        if sum(len(entry.content_base64 or "") for entry in self.entries) > 6_800_000:
             raise ValueError("local snapshot upload exceeds the request budget")
         return self
 
