@@ -980,7 +980,8 @@ fn apply_local_remediation_at(
             .into_iter()
             .map(|file| NativeLocalRemediationFile {
                 file_path: file.path,
-                backup_reference: file.backup_reference.to_string_lossy().into_owned(),
+                // The server rejects backslashes, which Windows joins paths with.
+                backup_reference: file.backup_reference.to_string_lossy().replace('\\', "/"),
                 source_hash: sha256_hex(&file.source_bytes),
                 applied_hash: sha256_hex(&file.applied_bytes),
             })
@@ -1992,6 +1993,10 @@ mod tests {
             .expect("patches should apply");
 
         assert_eq!(result.files.len(), 2);
+        assert_eq!(
+            result.files[0].backup_reference,
+            "local-remediation-backups/remediation-2/src/first.txt"
+        );
         assert_eq!(
             fs::read_to_string(&first).expect("first result"),
             "after-one\n"
