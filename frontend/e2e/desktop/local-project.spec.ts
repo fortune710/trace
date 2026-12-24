@@ -153,8 +153,8 @@ async function run() {
 
         await driver.type("css selector", "#project-name", "Desktop E2E project")
         await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Create project']")
-        await driver.waitForText("css selector", "body", "Projects")
-        assert.match(await driver.currentUrl(), /\/projects\/local:/)
+        // The page already reads "Projects", so wait for the navigation itself.
+        await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/projects/local:"))
 
         api.expireSession()
         await driver.execute("window.dispatchEvent(new Event('focus'))")
