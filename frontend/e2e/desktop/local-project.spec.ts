@@ -161,7 +161,8 @@ async function run() {
         await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/projects/local:"))
 
         api.expireSession()
-        await driver.execute("window.dispatchEvent(new Event('focus'))")
+        // React Query refetches the session on visibilitychange, not on focus.
+        await driver.execute("window.dispatchEvent(new Event('visibilitychange'))")
         await driver.waitForText("css selector", "body", "Your session has ended")
         await driver.click("xpath", "//button[normalize-space(.)='Go to sign in']")
         await driver.waitForElement("css selector", "#email")
