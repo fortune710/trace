@@ -66,23 +66,18 @@ function enrichPageProperties(properties: Properties | undefined): Properties {
 function beforeSend(event: CaptureResult | null): CaptureResult | null {
   if (!event) return null
 
-  const raw = { ...((event.properties ?? {}) as Record<string, unknown>) }
+  // Replay data is masked at source by the `session_recording` options. The
+  // property sanitizer would blank rrweb's `payload` fields.
+  if (event.event === "$snapshot") return event
 
-  // Sanitize URLs by query-param name first, and keep them out of the generic
-  // string scrubber so already-redacted values are not mangled again.
-  const currentUrl =
-    typeof raw.$current_url === "string" ? sanitizeUrl(raw.$current_url) : undefined
-  const referrer =
-    typeof raw.$referrer === "string" ? sanitizeUrl(raw.$referrer) : undefined
-  delete raw.$current_url
-  delete raw.$referrer
+  // `token` is the project key PostHog routes events by. It matches both the
+  // sensitive-name and the `phc_` value rules, so it must bypass the sanitizer.
+  // PostHog silently drops events whose key has been altered.
+  const { token, ...raw } = (event.properties ?? {}) as Record<string, unknown>
 
   const properties = sanitizeProperties(raw) as Properties
-  if (currentUrl !== undefined) {
-    properties.$current_url = currentUrl
-  }
-  if (referrer !== undefined) {
-    properties.$referrer = referrer
+  if (token !== undefined) {
+    properties.token = token
   }
 
   // Always derive route_pattern from the event pathname. Super-property
@@ -95,6 +90,12 @@ function beforeSend(event: CaptureResult | null): CaptureResult | null {
   }
 
   event.properties = properties
+  if (event.$set) {
+    event.$set = sanitizeProperties(event.$set) as Properties
+  }
+  if (event.$set_once) {
+    event.$set_once = sanitizeProperties(event.$set_once) as Properties
+  }
   return event
 }
 
@@ -115,7 +116,9 @@ export function initAnalytics(
     capture_pageleave: "if_capture_pageview",
     capture_performance: true,
     capture_exceptions: true,
-    enable_recording_console_log: true,
+    // Console output would reach replays unscrubbed.
+    enable_recording_console_log: false,
+    disable_capture_url_hashes: true,
     persistence: "localStorage+cookie",
     person_profiles: "identified_only",
     before_send: beforeSend,
@@ -126,6 +129,10 @@ export function initAnalytics(
       },
       maskTextSelector: ".ph-mask, [data-ph-mask]",
       blockClass: "ph-no-capture",
+      // API responses carry the text blocked above, so no dashboard setting
+      // may add them to a replay.
+      recordBody: false,
+      recordHeaders: false,
       maskCapturedNetworkRequestFn: (request) => {
         if (request.name) {
           request.name = sanitizeUrl(request.name)

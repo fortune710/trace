@@ -50,6 +50,8 @@ const SENSITIVE_PROPERTY_KEYS = new Set([
 const SECRET_PATTERN =
   /(?:(?:password|secret|api[_-]?key|access[_-]?token|refresh[_-]?token)\s*[:=]\s*\S+)|(?:bearer\s+[a-z0-9._-]+)|(?:sk-[a-z0-9]+)|(?:phc_[a-z0-9]+)/gi
 
+const ABSOLUTE_URL_PATTERN = /^https?:\/\/\S+$/i
+
 export const REDACTED = "[redacted]"
 
 function isSensitiveKey(key: string) {
@@ -67,17 +69,30 @@ function isSensitiveKey(key: string) {
   )
 }
 
+function redactParams(params: URLSearchParams): boolean {
+  let redacted = false
+  for (const key of [...params.keys()]) {
+    if (SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())) {
+      params.set(key, REDACTED)
+      redacted = true
+    }
+  }
+  return redacted
+}
+
+// Password reset and email verification links carry their token in the fragment.
+function sanitizeFragment(hash: string): string {
+  const params = new URLSearchParams(hash.slice(1))
+  return redactParams(params) ? `#${params.toString()}` : hash
+}
+
 export function sanitizeUrl(url: string): string {
   try {
     const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : "https://trace.local")
-    for (const key of [...parsed.searchParams.keys()]) {
-      if (SENSITIVE_QUERY_PARAMS.has(key.toLowerCase())) {
-        parsed.searchParams.set(key, REDACTED)
-      }
-    }
-    return `${parsed.origin}${parsed.pathname}${parsed.search}${parsed.hash}`
+    redactParams(parsed.searchParams)
+    return `${parsed.origin}${parsed.pathname}${parsed.search}${sanitizeFragment(parsed.hash)}`
   } catch {
-    return url.replace(/([?&](token|code|password|secret|api_key|auth)=)[^&]*/gi, `$1${REDACTED}`)
+    return url.replace(/([?&#](token|code|password|secret|api_key|auth)=)[^&#]*/gi, `$1${REDACTED}`)
   }
 }
 
@@ -103,7 +118,11 @@ export function sanitizeProperties(
 
 function sanitizeValue(value: unknown): unknown {
   if (value == null) return value
-  if (typeof value === "string") return scrubString(value)
+  if (typeof value === "string") {
+    // URLs are redacted by parameter name. Other values, including PostHog's
+    // "$direct" referrer marker, only need the secret scrubber.
+    return ABSOLUTE_URL_PATTERN.test(value) ? sanitizeUrl(value) : scrubString(value)
+  }
   if (typeof value === "number" || typeof value === "boolean") return value
   if (Array.isArray(value)) return value.map(sanitizeValue)
   if (typeof value === "object") {
