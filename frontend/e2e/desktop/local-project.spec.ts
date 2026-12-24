@@ -152,9 +152,32 @@ async function run() {
         assert.equal(await driver.has("xpath", "//*[normalize-space(.)='Choose branch']"), false)
 
         await driver.type("css selector", "#project-name", "Desktop E2E project")
+        // TEMPORARY probe: record the SQL statements sent over IPC and their results.
+        await driver.execute(`
+          window.__ipcLog = []
+          const originalFetch = window.fetch
+          window.fetch = async (input, init) => {
+            const response = await originalFetch(input, init)
+            const url = decodeURIComponent(String(input))
+            if (url.includes("ipc.localhost")) {
+              const failed = response.headers.get("Tauri-Response") !== "ok"
+              let query = ""
+              try { query = JSON.parse(init.body).query.replace(/\\s+/g, " ").slice(0, 60) } catch {}
+              const error = failed ? await response.clone().text() : ""
+              window.__ipcLog.push([url.split("/").pop(), query, error])
+            }
+            return response
+          }
+        `)
         await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Create project']")
         // The page already reads "Projects", so wait for the navigation itself.
-        await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/projects/local:"))
+        try {
+          await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/projects/local:"))
+        } catch (error) {
+          console.log(await driver.execute("return window.__ipcLog.map((entry) => entry.join(' | ')).join('\\n')"))
+          console.log(await driver.text("css selector", "body"))
+          throw error
+        }
 
         api.expireSession()
         await driver.execute("window.dispatchEvent(new Event('focus'))")
