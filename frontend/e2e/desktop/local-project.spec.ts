@@ -186,8 +186,32 @@ async function run() {
         await driver.click("xpath", "//button[normalize-space(.)='Start review']")
         await driver.waitForElement("css selector", "#review-agent-agent-desktop-e2e")
         await driver.click("css selector", "#review-agent-agent-desktop-e2e")
+        // TEMPORARY probe: record native calls and API requests made by the submit.
+        await driver.execute(`
+          window.__log = []
+          const originalFetch = window.fetch
+          window.fetch = async (input, init) => {
+            const url = decodeURIComponent(String(input instanceof Request ? input.url : input))
+            try {
+              const response = await originalFetch(input, init)
+              const failed = url.includes("ipc.localhost")
+                ? response.headers.get("Tauri-Response") !== "ok"
+                : !response.ok
+              window.__log.push([url, response.status, failed ? await response.clone().text() : ""])
+              return response
+            } catch (error) {
+              window.__log.push([url, "threw", String(error)])
+              throw error
+            }
+          }
+        `)
         await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Start review']")
-        await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/reviews/review-desktop-e2e"))
+        try {
+          await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/reviews/review-desktop-e2e"))
+        } catch (error) {
+          console.log(await driver.execute("return window.__log.map((entry) => entry.join(' | ')).join('\\n')"))
+          throw error
+        }
 
         await driver.navigate("http://tauri.localhost/reviews/review-desktop-e2e/findings/finding-desktop-e2e")
         await driver.waitForElement("xpath", "//button[normalize-space(.)='Apply change']")
