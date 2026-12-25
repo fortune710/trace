@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createWriteStream } from "node:fs"
-import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
+import { execFileSync, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import os from "node:os"
 import { fileURLToPath } from "node:url"
@@ -60,6 +60,10 @@ async function startDesktopDriver(
   const driverLog = createWriteStream(path.join(testResultsDirectory, logName))
   driverProcess.stdout.pipe(driverLog)
   driverProcess.stderr.pipe(driverLog)
+  let driverOutput = ""
+  driverProcess.stderr.on("data", (chunk) => {
+    driverOutput += String(chunk)
+  })
 
   const driver = new WebDriverClient("http://127.0.0.1:4444")
   try {
@@ -69,7 +73,9 @@ async function startDesktopDriver(
     )
     await driver.start(applicationPath())
   } catch (error) {
-    driverProcess.kill()
+    // The log file needs a CI artifact download, so print what the driver said.
+    console.error(`tauri-driver did not start (exit ${driverProcess.exitCode})\n${driverOutput}`)
+    await stopDriverProcess(driverProcess)
     driverLog.end()
     throw error
   }
@@ -81,9 +87,18 @@ async function startDesktopDriver(
   }
 }
 
+// The next scenario reuses the port, so wait until this driver has let go of it.
+async function stopDriverProcess(driverProcess: ChildProcess) {
+  if (driverProcess.exitCode !== null || driverProcess.signalCode !== null) return
+
+  const exited = new Promise((resolve) => driverProcess.once("exit", resolve))
+  driverProcess.kill()
+  await exited
+}
+
 async function closeDesktopDriver(driver: DesktopDriver) {
   await driver.client.close()
-  driver.process.kill()
+  await stopDriverProcess(driver.process)
   driver.log.end()
 }
 
@@ -142,6 +157,8 @@ async function run() {
   await writeFile(filePath, "not a directory")
   await mkdir(testResultsDirectory, { recursive: true })
 
+  let remediationProjectUrl = ""
+
   try {
     buildDesktopApplication(api.baseUrl)
 
@@ -183,6 +200,7 @@ async function run() {
         await driver.type("css selector", "#project-name", "Desktop E2E project")
         await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Create project']")
         await driver.waitForText("css selector", "body", "Start review")
+        remediationProjectUrl = await driver.currentUrl()
         await driver.click("xpath", "//button[normalize-space(.)='Start review']")
         await driver.waitForElement("css selector", "#review-agent-agent-desktop-e2e")
         await driver.click("css selector", "#review-agent-agent-desktop-e2e")
@@ -237,6 +255,25 @@ async function run() {
           assert.match(file.source_hash, /^[a-f0-9]{64}$/)
           assert.match(file.applied_hash, /^[a-f0-9]{64}$/)
         }
+      },
+    )
+
+    // A new app process, with no folder picked in it, must still be able to
+    // read the folder chosen before.
+    await withDesktopDriver(
+      "__cancel__",
+      "local-review-after-restart",
+      testResultsDirectory,
+      async (driver) => {
+        await driver.waitForText("css selector", "body", "Projects")
+        await driver.navigate(remediationProjectUrl)
+        await driver.waitForElement("xpath", "//button[normalize-space(.)='Start review']")
+        await driver.click("xpath", "//button[normalize-space(.)='Start review']")
+        await driver.waitForElement("css selector", "#review-agent-agent-desktop-e2e")
+        assert.equal(await driver.has("xpath", "//button[normalize-space(.)='Reconnect folder']"), false)
+        await driver.click("css selector", "#review-agent-agent-desktop-e2e")
+        await driver.click("xpath", "//button[@type='submit' and normalize-space(.)='Start review']")
+        await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/reviews/review-desktop-e2e"))
       },
     )
 

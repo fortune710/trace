@@ -19,6 +19,11 @@ vi.mock("@/components/findings/review-findings", () => ({
 vi.mock("@/components/projects/project-issue-tracking", () => ({
   ProjectIssueTracking: () => <p>Issue tracker settings</p>,
 }))
+vi.mock("@/components/projects/folder-access-notice", () => ({
+  FolderAccessNotice: ({ project }: { project: Project }) => (
+    <p>Folder access for {project.id}</p>
+  ),
+}))
 vi.mock("@/components/layout/app-shell", () => ({
   AppShell: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }))
@@ -133,6 +138,12 @@ describe("ProjectDetailsPage", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Start review" }))
     expect(screen.getByRole("dialog", { name: "Start review dialog" })).toBeTruthy()
+  })
+
+  it("offers to restore folder access on the project page", () => {
+    renderPage()
+
+    expect(screen.getByText("Folder access for project-a")).toBeTruthy()
   })
 
   it("switches to the selected review's findings tab", () => {

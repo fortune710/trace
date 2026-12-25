@@ -13,6 +13,7 @@ import {
 import { Label } from "@/components/ui/label"
 import { toast } from "@/components/ui/toast"
 import { useCreateReview } from "@/hooks/use-reviews"
+import { folderAccessMessage } from "@/lib/local-source-snapshot"
 import { agentsApi, type Project } from "@/lib/api"
 
 type ReviewSubmissionDialogProps = {
@@ -20,6 +21,18 @@ type ReviewSubmissionDialogProps = {
   project: Project
   onOpenChange: (open: boolean) => void
   onCreated: (reviewId: string) => void
+}
+
+function startFailureDescription(error: unknown) {
+  const failure = error as { code?: string; reason?: string }
+
+  if (failure.code === "github_authorization_required") {
+    return "GitHub access is unavailable. Reconnect GitHub in Settings → Integrations and confirm access to this repository before trying again."
+  }
+  if (failure.reason === "snapshot_access_not_granted") {
+    return folderAccessMessage
+  }
+  return "The source could not be captured or the review request was rejected. Try again."
 }
 
 function snapshotDescription(project: Project) {
@@ -80,17 +93,10 @@ export function ReviewSubmissionDialog({
           onCreated(review.id)
         },
         onError: (error) => {
-          const githubAccessUnavailable =
-            error instanceof Error &&
-            "code" in error &&
-            error.code === "github_authorization_required"
-
           toast.add({
             type: "error",
             title: "Review could not be started",
-            description: githubAccessUnavailable
-              ? "GitHub access is unavailable. Reconnect GitHub in Settings → Integrations and confirm access to this repository before trying again."
-              : "The source could not be captured or the review request was rejected. Try again.",
+            description: startFailureDescription(error),
           })
         },
       },

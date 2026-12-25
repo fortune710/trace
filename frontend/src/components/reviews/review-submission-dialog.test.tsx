@@ -172,6 +172,29 @@ describe("ReviewSubmissionDialog", () => {
     })
   })
 
+  it("says how to restore access to a local folder", async () => {
+    mockedListAgents.mockResolvedValue({ items: [activeAgent], next_offset: null })
+    const error = Object.assign(new Error("The local source could not be captured safely."), {
+      reason: "snapshot_access_not_granted",
+    })
+    const mutate = vi.fn((_, callbacks) => callbacks.onError?.(error))
+    mockedUseCreateReview.mockReturnValue({
+      isPending: false,
+      mutate,
+    } as unknown as ReturnType<typeof useCreateReview>)
+    renderDialog()
+
+    await screen.findByRole("checkbox", { name: /security scout/i })
+    fireEvent.click(screen.getByRole("checkbox", { name: /security scout/i }))
+    fireEvent.click(screen.getByRole("button", { name: "Start review" }))
+
+    expect(toast.add).toHaveBeenCalledWith({
+      type: "error",
+      title: "Review could not be started",
+      description: "Trace no longer has access to this folder. Choose Reconnect folder on the project page, then try again.",
+    })
+  })
+
   it("explains when GitHub authorization prevents review submission", async () => {
     mockedListAgents.mockResolvedValue({ items: [activeAgent], next_offset: null })
     const error = Object.assign(new Error("GitHub authorization is required"), {

@@ -16,6 +16,8 @@ use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FsExt;
 use walkdir::WalkDir;
 
+use crate::granted_folders::GrantedFolders;
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FolderPickerErrorCode {
@@ -38,6 +40,8 @@ pub enum FolderPickerErrorCode {
     InvalidDiff,
     SourceChanged,
     ApplyFailed,
+    AccessNotGranted,
+    DifferentFolder,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -277,6 +281,17 @@ fn validate_selected_path(
     selected_path: Option<PathBuf>,
 ) -> Result<Option<NativeFolderSelection>, FolderPickerError> {
     selected_path.map(|path| validate_folder(&path)).transpose()
+}
+
+/// Reconnecting must not quietly point a project at a different folder.
+fn confirm_same_folder(
+    selected: &NativeFolderSelection,
+    expected_path: &str,
+) -> Result<(), FolderPickerError> {
+    if selected.canonical_path == expected_path {
+        return Ok(());
+    }
+    Err(validation_error(FolderPickerErrorCode::DifferentFolder))
 }
 
 pub fn validate_folder(path: &Path) -> Result<NativeFolderSelection, FolderPickerError> {
@@ -1025,9 +1040,9 @@ fn apply_local_remediation_at(
     })
 }
 
-#[tauri::command]
-pub async fn pick_local_folder(
-    app: tauri::AppHandle,
+/// Shows the native folder picker. `None` means the user cancelled.
+async fn choose_folder(
+    app: &tauri::AppHandle,
 ) -> Result<Option<NativeFolderSelection>, FolderPickerError> {
     #[cfg(debug_assertions)]
     if let Ok(test_path) = std::env::var("TRACE_E2E_PICKER_PATH") {
@@ -1035,12 +1050,7 @@ pub async fn pick_local_folder(
             return Ok(None);
         }
 
-        let validated = validate_folder(Path::new(&test_path))?;
-        let canonical_path = PathBuf::from(&validated.canonical_path);
-        app.fs_scope()
-            .allow_directory(canonical_path, true)
-            .map_err(|_| validation_error(FolderPickerErrorCode::ValidationFailed))?;
-        return Ok(Some(validated));
+        return validate_folder(Path::new(&test_path)).map(Some);
     }
 
     let dialog_app = app.clone();
@@ -1062,16 +1072,64 @@ pub async fn pick_local_folder(
                 .map_err(|_| validation_error(FolderPickerErrorCode::InvalidSelection))
         })
         .transpose()?;
-    let Some(validated) = validate_selected_path(selected_path)? else {
-        return Ok(None);
-    };
-    let canonical_path = PathBuf::from(&validated.canonical_path);
+    validate_selected_path(selected_path)
+}
 
+/// Gives the app access to a folder the user chose, now and after restarts.
+fn grant_folder(
+    app: &tauri::AppHandle,
+    folder: &NativeFolderSelection,
+) -> Result<(), FolderPickerError> {
     app.fs_scope()
-        .allow_directory(canonical_path, true)
+        .allow_directory(&folder.canonical_path, true)
         .map_err(|_| validation_error(FolderPickerErrorCode::ValidationFailed))?;
 
-    Ok(Some(validated))
+    if let Err(error) = app.state::<GrantedFolders>().add(&folder.canonical_path) {
+        // Access still works until the app quits.
+        log::warn!("could not save the folder access: {}", error.kind());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn pick_local_folder(
+    app: tauri::AppHandle,
+) -> Result<Option<NativeFolderSelection>, FolderPickerError> {
+    let Some(folder) = choose_folder(&app).await? else {
+        return Ok(None);
+    };
+    grant_folder(&app, &folder)?;
+    Ok(Some(folder))
+}
+
+/// Restores access to a project's folder. `false` means the user cancelled.
+#[tauri::command]
+pub async fn reconnect_local_folder(
+    app: tauri::AppHandle,
+    canonical_path: String,
+) -> Result<bool, FolderPickerError> {
+    let Some(folder) = choose_folder(&app).await? else {
+        return Ok(false);
+    };
+    confirm_same_folder(&folder, &canonical_path)?;
+    grant_folder(&app, &folder)?;
+    Ok(true)
+}
+
+#[tauri::command]
+pub fn has_local_folder_access(app: tauri::AppHandle, canonical_path: String) -> bool {
+    app.fs_scope().is_allowed(&canonical_path)
+}
+
+/// Stops restoring a folder at startup. Access already given lasts until then.
+#[tauri::command]
+pub fn forget_local_folder(
+    folders: tauri::State<'_, GrantedFolders>,
+    canonical_path: String,
+) -> Result<(), FolderPickerError> {
+    folders
+        .remove(&canonical_path)
+        .map_err(|_| validation_error(FolderPickerErrorCode::ValidationFailed))
 }
 
 #[tauri::command]
@@ -1196,7 +1254,7 @@ pub fn apply_local_remediation(
     let root = fs::canonicalize(&canonical_path)
         .map_err(|_| apply_error(FolderPickerErrorCode::InvalidSelection))?;
     if !app.fs_scope().is_allowed(&root) {
-        return Err(apply_error(FolderPickerErrorCode::InvalidSelection));
+        return Err(apply_error(FolderPickerErrorCode::AccessNotGranted));
     }
     verify_executable_patch(&root, &patch)?;
     apply_local_remediation_at(
@@ -1251,7 +1309,7 @@ pub fn restore_local_remediation(
     let root = fs::canonicalize(Path::new(&canonical_path))
         .map_err(|_| apply_error(FolderPickerErrorCode::ApplyFailed))?;
     if !app.fs_scope().is_allowed(&root) {
-        return Err(apply_error(FolderPickerErrorCode::InvalidSelection));
+        return Err(apply_error(FolderPickerErrorCode::AccessNotGranted));
     }
     let app_data = app
         .path()
@@ -1580,9 +1638,9 @@ mod tests {
 
     use super::{
         EXCLUDED_DIRECTORIES, FolderPickerErrorCode, apply_local_remediation_at,
-        apply_patch_to_text, capture_snapshot, copy_source_snapshot, io_error_code,
-        parse_single_file_patch, snapshot_read_hook, validate_folder, validate_selected_path,
-        write_failure_hook,
+        apply_patch_to_text, capture_snapshot, confirm_same_folder, copy_source_snapshot,
+        io_error_code, parse_single_file_patch, snapshot_read_hook, validate_folder,
+        validate_selected_path, write_failure_hook,
     };
 
     fn temporary_directory() -> std::path::PathBuf {
@@ -1599,6 +1657,16 @@ mod tests {
             }
         }
         panic!("temporary directory could not be created")
+    }
+
+    #[test]
+    fn reconnecting_accepts_only_the_same_folder() {
+        let directory = temporary_directory();
+        let chosen = validate_folder(&directory).expect("folder");
+
+        assert!(confirm_same_folder(&chosen, &chosen.canonical_path).is_ok());
+        let error = confirm_same_folder(&chosen, "/somewhere/else").expect_err("other folder");
+        assert!(matches!(error.code, FolderPickerErrorCode::DifferentFolder));
     }
 
     #[test]

@@ -96,6 +96,38 @@ function validationCode(error: unknown): LocalSourceValidationCode {
   }
 }
 
+async function sourcePath(
+  database: SqlDatabase,
+  accountId: string,
+  sourceId: string,
+): Promise<string | undefined> {
+  const rows = await database.select<{ canonical_path: string }>(
+    "SELECT canonical_path FROM local_sources WHERE account_id = $1 AND source_id = $2",
+    [accountId, sourceId],
+  )
+  return rows[0]?.canonical_path
+}
+
+/** Stops the app restoring access to a folder no account has a source for. */
+async function forgetFolderIfUnused(
+  database: SqlDatabase,
+  canonicalPath: string | undefined,
+): Promise<void> {
+  if (!canonicalPath) return
+
+  try {
+    const rows = await database.select<{ source_id: string }>(
+      "SELECT source_id FROM local_sources WHERE canonical_path = $1 LIMIT 1",
+      [canonicalPath],
+    )
+    if (rows.length === 0) {
+      await invoke("forget_local_folder", { canonicalPath })
+    }
+  } catch {
+    // The source is already removed, so a failure here must not undo that.
+  }
+}
+
 function availabilityFor(code: LocalSourceValidationCode): LocalSourceAvailability {
   if (code === "missing") return "missing"
   if (code === "permission_denied") return "permission_denied"
@@ -232,13 +264,16 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
       query: "DELETE FROM desktop_projects WHERE id = $1 AND account_id = $2 AND persistence = 'local'",
       values: [projectId, accountId],
     }]
+    let canonicalPath: string | undefined
     if (rows[0]?.local_source_id) {
+      canonicalPath = await sourcePath(database, accountId, rows[0].local_source_id)
       statements.push({
         query: "DELETE FROM local_sources WHERE account_id = $1 AND source_id = $2",
         values: [accountId, rows[0].local_source_id],
       })
     }
     await database.transaction(statements)
+    await forgetFolderIfUnused(database, canonicalPath)
   }
 
   async replaceApiCache(accountId: string, projects: DesktopProjectRecord[], fetchedAt: string): Promise<void> {
@@ -340,6 +375,7 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
 
   async disconnect(accountId: string, sourceId: string): Promise<void> {
     const database = await this.database
+    const canonicalPath = await sourcePath(database, accountId, sourceId)
     await database.transaction([
       {
         query: "DELETE FROM desktop_projects WHERE account_id = $1 AND persistence = 'local' AND local_source_id = $2",
@@ -350,6 +386,7 @@ export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegi
         values: [accountId, sourceId],
       },
     ])
+    await forgetFolderIfUnused(database, canonicalPath)
   }
 
   private assertLocalProject(project: DesktopProjectRecord): asserts project is DesktopProjectRecord & { source: DesktopLocalSource } {

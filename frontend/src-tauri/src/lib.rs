@@ -1,7 +1,9 @@
 mod desktop_http;
 mod folder_picker;
+mod granted_folders;
 mod local_database;
 mod notification_stream;
+mod private_file;
 mod session_cookies;
 mod telemetry;
 mod webdriver_automation;
@@ -58,6 +60,9 @@ pub fn run() {
             notification_stream::desktop_notifications_open,
             notification_stream::desktop_notifications_close,
             folder_picker::pick_local_folder,
+            folder_picker::reconnect_local_folder,
+            folder_picker::has_local_folder_access,
+            folder_picker::forget_local_folder,
             folder_picker::validate_local_folder,
             folder_picker::capture_local_source_snapshot,
             folder_picker::create_local_review_snapshot,
@@ -79,8 +84,15 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
-            let cookie_file = app.path().app_data_dir()?.join("session-cookies.json");
-            app.manage(desktop_http::DesktopHttp::open(cookie_file)?);
+            let app_data = app.path().app_data_dir()?;
+            let cookies = app_data.join("session-cookies.json");
+            let granted = app_data.join("granted-folders.json");
+            private_file::hide_from_page(app, &cookies)?;
+            private_file::hide_from_page(app, &granted)?;
+            app.manage(desktop_http::DesktopHttp::open(cookies)?);
+            let folders = granted_folders::GrantedFolders::load(granted);
+            granted_folders::restore(app, &folders);
+            app.manage(folders);
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
