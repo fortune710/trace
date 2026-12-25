@@ -40,5 +40,7 @@ reqwest = { version = "0.13.5", default-features = false, features = ["cookies",
 cookie_store = { version = "~0.22", default-features = false, features = ["serde_json"] }
 tauri-plugin-os = "2"
 
-[dev-dependencies]
+# Windows cannot start a test program that builds a mock Tauri app, because
+# only the app's own binary gets the manifest that the dialog code needs.
+[target.'cfg(not(windows))'.dev-dependencies]
 tauri = { version = "2.12.4", features = ["test"] }

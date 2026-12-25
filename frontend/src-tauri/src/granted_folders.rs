@@ -204,6 +204,9 @@ mod tests {
         assert_eq!(mode & 0o777, 0o600);
     }
 
+    // Needs a mock app; see the note in Cargo.toml. On Windows, the desktop
+    // end-to-end test covers the restart instead.
+    #[cfg(not(windows))]
     #[test]
     fn restoring_grants_the_saved_folders_and_nothing_else() {
         let root = temporary_directory();
