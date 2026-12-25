@@ -6,6 +6,7 @@ import { Link, useParams } from "react-router-dom"
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentDetailsPageSkeleton } from "@/components/agents/agent-details-page-skeleton"
 import { AgentSkillsPanel } from "@/components/agents/agent-skills-panel"
+import { AgentTabHeading } from "@/components/agents/agent-tab-heading"
 import { AvatarEditorDialog } from "@/components/agents/avatar-editor/avatar-editor-dialog"
 import { ProviderLogo } from "@/components/agents/provider-logo"
 import { AppShell } from "@/components/layout/app-shell"
@@ -486,17 +487,13 @@ export function AgentDetailsPage() {
               ))}
             </div>
 
-            <div className="mt-6 px-4">
-              <h2 className="text-sm font-medium">
-                {tabDescriptions[activeTab].title}
-              </h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {tabDescriptions[activeTab].description}
-              </p>
-            </div>
+            {/* The skills panel draws its own heading, which holds its action. */}
+            {activeTab === "skills" ? null : (
+              <AgentTabHeading {...tabDescriptions[activeTab]} />
+            )}
 
-            <div className="mt-4">
-              <div hidden={activeTab !== "personality"}>
+            <div>
+              <div hidden={activeTab !== "personality"} className="mt-4">
                 <PersonalitySetting
                   key={`${agent.data.id}-personality`}
                   agent={agent.data}
@@ -506,13 +503,14 @@ export function AgentDetailsPage() {
               <div hidden={activeTab !== "skills"}>
                 <AgentSkillsPanel
                   key={`${agent.data.id}-skills`}
+                  {...tabDescriptions.skills}
                   agent={agent.data}
                   disabled={disabled}
                 />
               </div>
               <div
                 hidden={activeTab !== "model"}
-                className="rounded-lg border border-white/14 bg-[#0a0a0c] p-5"
+                className="mt-4 rounded-lg border border-white/14 bg-[#0a0a0c] p-5"
               >
                 <ModelSettings key={agent.data.id} agent={agent.data} disabled={disabled} />
               </div>

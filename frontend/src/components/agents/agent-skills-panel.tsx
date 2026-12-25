@@ -2,10 +2,12 @@ import { useState } from "react"
 import { Cancel01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
+import { AgentTabHeading } from "@/components/agents/agent-tab-heading"
 import { SkillSearchDialog } from "@/components/agents/skill-search-dialog"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
+  EmptyContent,
   EmptyDescription,
   EmptyHeader,
   EmptyTitle,
@@ -63,9 +65,13 @@ function attachedIds(skills: AgentSkill[]) {
 export function AgentSkillsPanel({
   agent,
   disabled,
+  title,
+  description,
 }: {
   agent: Agent
   disabled: boolean
+  title: string
+  description: string
 }) {
   const [isDialogOpen, setIsDialogOpen] = useState(false)
   const detachSkill = useDetachAgentSkill(agent.id)
@@ -100,14 +106,22 @@ export function AgentSkillsPanel({
       id="agent-skills-panel"
       aria-labelledby="agent-skills-tab"
     >
-      {agent.skills.length === 0 ? (
-        <button
-          type="button"
-          onClick={openPicker}
-          disabled={disabled}
-          className="w-full text-left disabled:cursor-default"
-        >
-          <Empty className="min-h-56 border-white/14 bg-[#0a0a0c] transition-colors enabled:hover:border-white/25 enabled:hover:bg-[#101012]">
+      <AgentTabHeading
+        title={title}
+        description={description}
+        action={
+          agent.skills.length > 0 && !disabled ? (
+            <Button type="button" onClick={openPicker}>
+              <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
+              Add skills
+            </Button>
+          ) : null
+        }
+      />
+
+      <div className="mt-4">
+        {agent.skills.length === 0 ? (
+          <Empty className="min-h-56 border-white/14 bg-[#0a0a0c]">
             <EmptyHeader>
               <EmptyTitle className="text-base">No skills configured</EmptyTitle>
               <EmptyDescription>
@@ -115,56 +129,52 @@ export function AgentSkillsPanel({
                 reviews.
               </EmptyDescription>
             </EmptyHeader>
+            {disabled ? null : (
+              <EmptyContent className="mt-2">
+                <Button type="button" onClick={openPicker}>
+                  <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
+                  Add skills
+                </Button>
+              </EmptyContent>
+            )}
           </Empty>
-        </button>
-      ) : (
-        <div className="overflow-hidden rounded-lg border border-white/14 bg-[#0a0a0c]">
-          {agent.skills.map((skill, index) => {
-            const id = skillId(skill)
-            return (
-              <div
-                key={`${skillName(skill, index)}-${index}`}
-                className={`flex min-h-20 items-center justify-between gap-4 px-5 ${
-                  index > 0 ? "border-t border-white/8" : ""
-                }`}
-              >
-                <div className="min-w-0">
-                  <h3 className="truncate text-sm font-medium">
-                    {skillName(skill, index)}
-                  </h3>
-                  <p className="mt-1 truncate text-sm text-muted-foreground">
-                    {skillSource(skill)}
-                  </p>
+        ) : (
+          <div className="overflow-hidden rounded-lg border border-white/14 bg-[#0a0a0c]">
+            {agent.skills.map((skill, index) => {
+              const id = skillId(skill)
+              return (
+                <div
+                  key={`${skillName(skill, index)}-${index}`}
+                  className={`flex min-h-20 items-center justify-between gap-4 px-5 ${
+                    index > 0 ? "border-t border-white/8" : ""
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-medium">
+                      {skillName(skill, index)}
+                    </h3>
+                    <p className="mt-1 truncate text-sm text-muted-foreground">
+                      {skillSource(skill)}
+                    </p>
+                  </div>
+                  {id && !disabled ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`Remove ${skillName(skill, index)}`}
+                      disabled={detachSkill.isPending}
+                      onClick={() => handleDetach(id, skillName(skill, index))}
+                    >
+                      <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={2} />
+                    </Button>
+                  ) : null}
                 </div>
-                {id && !disabled ? (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    aria-label={`Remove ${skillName(skill, index)}`}
-                    disabled={detachSkill.isPending}
-                    onClick={() => handleDetach(id, skillName(skill, index))}
-                  >
-                    <HugeiconsIcon icon={Cancel01Icon} size={16} strokeWidth={2} />
-                  </Button>
-                ) : null}
-              </div>
-            )
-          })}
-          {disabled ? null : (
-            <div className="border-t border-white/8 px-5 py-4">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={openPicker}
-              >
-                <HugeiconsIcon icon={PlusSignIcon} size={16} strokeWidth={2} />
-                Add skill
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+              )
+            })}
+          </div>
+        )}
+      </div>
 
       <SkillSearchDialog
         agentId={agent.id}

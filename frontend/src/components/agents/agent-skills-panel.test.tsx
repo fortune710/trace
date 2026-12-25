@@ -82,7 +82,12 @@ function renderPanel(override: Partial<Agent> = {}) {
   })
   return render(
     <QueryClientProvider client={client}>
-      <AgentSkillsPanel agent={{ ...agent, ...override }} disabled={false} />
+      <AgentSkillsPanel
+        agent={{ ...agent, ...override }}
+        disabled={false}
+        title="Skills"
+        description="Configure the expertise this agent can apply."
+      />
     </QueryClientProvider>,
   )
 }
@@ -102,7 +107,7 @@ describe("AgentSkillsPanel", () => {
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(screen.getByRole("button", { name: /no skills configured/i }))
+    await user.click(screen.getByRole("button", { name: /add skill/i }))
     expect(screen.getByText("Postgres")).toBeTruthy()
 
     await user.type(screen.getByLabelText(/search skills/i), "find")
@@ -138,12 +143,23 @@ describe("AgentSkillsPanel", () => {
     expect(attachSkill).not.toHaveBeenCalled()
   })
 
+  it("opens the picker from the empty state button only", async () => {
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByText("No skills configured"))
+    expect(screen.queryByRole("dialog")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: /add skill/i }))
+    expect(screen.getByRole("dialog")).toBeTruthy()
+  })
+
   it("shows a spinner while skills load", async () => {
     curatedLoading = true
     const user = userEvent.setup()
     renderPanel()
 
-    await user.click(screen.getByRole("button", { name: /no skills configured/i }))
+    await user.click(screen.getByRole("button", { name: /add skill/i }))
     expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy()
   })
 

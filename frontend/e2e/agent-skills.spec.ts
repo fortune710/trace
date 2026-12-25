@@ -102,7 +102,7 @@ test("selecting a skill from the search popover attaches and checks it", async (
 
   await page.goto("/agents/agent-1")
   await page.getByRole("tab", { name: "Skills" }).click()
-  await page.getByRole("button", { name: /no skills configured/i }).click()
+  await page.getByRole("button", { name: /add skill/i }).click()
 
   const dialog = page.getByRole("dialog", { name: "Add skills from skills.sh" })
   await expect(dialog.getByRole("status", { name: "Loading" })).toBeVisible()
@@ -131,6 +131,7 @@ test("selecting a skill from the search popover attaches and checks it", async (
 
   await dialog.getByRole("button", { name: "Close" }).click()
   await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole("button", { name: "Add skills" })).toBeVisible()
   await expect(
     page.getByRole("heading", { name: "postgres-best-practices" }),
   ).toBeVisible()
