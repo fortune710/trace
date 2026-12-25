@@ -35,6 +35,7 @@ from auth.errors import (
     ResourceConflict,
     ResourceNotFound,
     ResourceUnavailable,
+    SkillUnsupported,
 )
 from auth.uuids import uuid7
 from db.rls import principal_transaction
@@ -752,4 +753,14 @@ class AgentSkillService:
             )
             if error.status_code == 400:
                 raise RepositoryInvalidRequest() from error
+            if error.code == "skills_missing_skill_md":
+                raise SkillUnsupported(
+                    code="skill_missing_instructions",
+                    message="This skill has no SKILL.md file, so it can’t be added.",
+                ) from error
+            if error.code == "skills_payload_too_large":
+                raise SkillUnsupported(
+                    code="skill_too_large",
+                    message="This skill’s SKILL.md is too large to add.",
+                ) from error
             raise ResourceUnavailable() from error

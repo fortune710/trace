@@ -1,19 +1,24 @@
 from __future__ import annotations
 
 import json
+from typing import cast
 
 import httpx
 import pytest
 from pydantic import SecretStr
+from sqlalchemy import Engine
 
 from agents.skills.client import (
     SkillsShAuthError,
     SkillsShClient,
     SkillsShConfigError,
+    SkillsShError,
     SkillsShNotFoundError,
     SkillsShRateLimitError,
 )
 from agents.skills.config import SkillsSettings
+from agents.skills.service import AgentSkillService
+from auth.errors import SkillUnsupported
 
 
 def _settings(**overrides: object) -> SkillsSettings:
@@ -120,8 +125,6 @@ def test_get_skill_detects_catalog_list_shape_from_collapsed_proxy_path() -> Non
         _settings(),
         transport=httpx.MockTransport(handler),
     )
-    from agents.skills.client import SkillsShError
-
     with pytest.raises(SkillsShError) as error:
         client.get_skill("vercel-labs/skills/find-skills")
     assert error.value.code == "skills_proxy_path_mismatch"
@@ -144,8 +147,6 @@ def test_client_rejects_missing_skill_md() -> None:
         _settings(),
         transport=httpx.MockTransport(handler),
     )
-    from agents.skills.client import SkillsShError
-
     with pytest.raises(SkillsShError):
         client.get_skill("vercel-labs/skills/find-skills")
 
@@ -237,3 +238,79 @@ def test_blank_proxy_url_env_is_treated_as_unconfigured() -> None:
     )
     assert settings.proxy_url is None
     assert settings.transport_mode() == "unconfigured"
+
+
+def _detail_client(files: list[dict[str, str]]) -> SkillsShClient:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "id": "vercel-labs/skills/find-skills",
+                "source": "vercel-labs/skills",
+                "slug": "find-skills",
+                "files": files,
+                "url": "https://skills.sh/vercel-labs/skills/find-skills",
+            },
+        )
+
+    return SkillsShClient(_settings(), transport=httpx.MockTransport(handler))
+
+
+def test_oversized_and_surplus_supporting_files_do_not_reject_a_skill() -> None:
+    references = [
+        {"path": f"references/{index}.md", "contents": "reference"}
+        for index in range(60)
+    ]
+    detail = _detail_client(
+        [
+            {"path": "scripts/font-index.json", "contents": "x" * 100_001},
+            *references,
+            # Listed last, so the file cap cannot be what keeps it.
+            {"path": "SKILL.md", "contents": "# Find skills"},
+        ]
+    ).get_skill("vercel-labs/skills/find-skills")
+
+    assert detail["skill_md"] == "# Find skills"
+    assert len(detail["files"]) == 32
+    assert detail["files"][0]["path"] == "SKILL.md"
+    assert all(len(file["contents"]) <= 100_000 for file in detail["files"])
+
+
+def test_the_skill_md_nearest_the_root_wins() -> None:
+    detail = _detail_client(
+        [
+            {"path": "SKILL.md", "contents": "root"},
+            {"path": "plugin/skills/find-skills/SKILL.md", "contents": "copy"},
+        ]
+    ).get_skill("vercel-labs/skills/find-skills")
+
+    assert detail["skill_md"] == "root"
+
+
+def test_client_rejects_an_oversized_skill_md() -> None:
+    client = _detail_client([{"path": "SKILL.md", "contents": "x" * 200_001}])
+
+    with pytest.raises(SkillsShError) as error:
+        client.get_skill("vercel-labs/skills/find-skills")
+    assert error.value.code == "skills_payload_too_large"
+
+
+@pytest.mark.parametrize(
+    ("upstream_code", "api_code"),
+    [
+        ("skills_missing_skill_md", "skill_missing_instructions"),
+        ("skills_payload_too_large", "skill_too_large"),
+    ],
+)
+def test_permanent_skill_failures_are_not_reported_as_temporary(
+    upstream_code: str, api_code: str
+) -> None:
+    service = AgentSkillService(cast(Engine, object()), client=_detail_client([]))
+
+    def fail() -> None:
+        raise SkillsShError(upstream_code, status_code=502)
+
+    with pytest.raises(SkillUnsupported) as error:
+        service._map_client_errors(fail)
+    assert error.value.code == api_code
+    assert error.value.status_code == 422

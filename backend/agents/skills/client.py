@@ -156,14 +156,8 @@ class SkillsShClient:
                 raise SkillsShError("skills_payload_invalid", status_code=502)
 
             files_raw = payload.get("files")
-            files: list[dict[str, str]] = []
-            skill_md = ""
+            entries: list[tuple[str, str]] = []
             if isinstance(files_raw, list):
-                if len(files_raw) > self._settings.max_files:
-                    step_fields["outcome"] = "error"
-                    step_fields["error_code"] = "skills_payload_too_large"
-                    step_fields["file_count"] = len(files_raw)
-                    raise SkillsShError("skills_payload_too_large", status_code=502)
                 for entry in files_raw:
                     if not isinstance(entry, dict):
                         continue
@@ -175,23 +169,41 @@ class SkillsShClient:
                         step_fields["outcome"] = "error"
                         step_fields["error_code"] = "skills_payload_invalid"
                         raise SkillsShError("skills_payload_invalid", status_code=502)
-                    if len(contents) > self._settings.max_file_chars:
-                        step_fields["outcome"] = "error"
-                        step_fields["error_code"] = "skills_payload_too_large"
-                        raise SkillsShError("skills_payload_too_large", status_code=502)
-                    files.append({"path": path, "contents": contents})
-                    if path == "SKILL.md" or path.endswith("/SKILL.md"):
-                        skill_md = contents
+                    entries.append((path, contents))
 
-            if not skill_md:
+            # A repository can hold further copies of SKILL.md in subfolders, so
+            # the one nearest the root is the skill's own.
+            instructions = min(
+                (
+                    item
+                    for item in entries
+                    if item[0] == "SKILL.md" or item[0].endswith("/SKILL.md")
+                ),
+                key=lambda item: item[0].count("/"),
+                default=None,
+            )
+            if instructions is None or not instructions[1]:
                 step_fields["outcome"] = "error"
                 step_fields["error_code"] = "skills_missing_skill_md"
                 raise SkillsShError("skills_missing_skill_md", status_code=502)
+            skill_md = instructions[1]
             if len(skill_md) > self._settings.max_skill_md_chars:
                 step_fields["outcome"] = "error"
                 step_fields["error_code"] = "skills_payload_too_large"
                 step_fields["skill_md_chars"] = len(skill_md)
                 raise SkillsShError("skills_payload_too_large", status_code=502)
+
+            # Reviews only read SKILL.md. Supporting files are kept up to the
+            # limits, and the rest are left out without rejecting the skill.
+            files = [{"path": instructions[0], "contents": skill_md}]
+            for path, contents in entries:
+                if len(files) >= self._settings.max_files:
+                    break
+                if (
+                    path != instructions[0]
+                    and len(contents) <= self._settings.max_file_chars
+                ):
+                    files.append({"path": path, "contents": contents})
 
             install_url = payload.get("installUrl")
             url = payload.get("url")
@@ -211,6 +223,7 @@ class SkillsShClient:
                 )
 
             step_fields["file_count"] = len(files)
+            step_fields["skipped_file_count"] = len(entries) - len(files)
             step_fields["skill_md_chars"] = len(skill_md)
             return {
                 "id": skill_id,
