@@ -10,6 +10,7 @@ import type { Agent } from "@/lib/api"
 
 const attachSkill = vi.fn()
 const detachSkill = vi.fn()
+let curatedLoading = false
 
 vi.mock("@/hooks/use-agents", () => ({
   useSkillsSearch: (query: string) => ({
@@ -31,7 +32,7 @@ vi.mock("@/hooks/use-agents", () => ({
     isError: false,
   }),
   useCuratedSkills: () => ({
-    data: {
+    data: curatedLoading ? undefined : {
       data: [
         {
           id: "supabase/skills/postgres",
@@ -42,7 +43,7 @@ vi.mock("@/hooks/use-agents", () => ({
         },
       ],
     },
-    isLoading: false,
+    isLoading: curatedLoading,
     isError: false,
   }),
   useAttachAgentSkill: () => ({
@@ -90,6 +91,7 @@ describe("AgentSkillsPanel", () => {
   beforeEach(() => {
     attachSkill.mockReset()
     detachSkill.mockReset()
+    curatedLoading = false
   })
 
   afterEach(() => {
@@ -104,13 +106,45 @@ describe("AgentSkillsPanel", () => {
     expect(screen.getByText("Postgres")).toBeTruthy()
 
     await user.type(screen.getByLabelText(/search skills/i), "find")
-    expect(await screen.findByText("find-skills")).toBeTruthy()
+    expect(await screen.findByRole("button", { name: /find-skills/ })).toBeTruthy()
 
-    await user.click(screen.getByRole("button", { name: "Add" }))
+    expect(screen.queryByTestId("skill-selected-check")).toBeNull()
+
+    await user.click(screen.getByRole("button", { name: /find-skills/ }))
     expect(attachSkill).toHaveBeenCalledWith(
       "vercel-labs/skills/find-skills",
       expect.any(Object),
     )
+  })
+
+  it("checks an attached skill and does not attach it again", async () => {
+    const user = userEvent.setup()
+    renderPanel({
+      skills: [
+        {
+          provider: "skills.sh",
+          id: "supabase/skills/postgres",
+          name: "Postgres",
+        },
+      ],
+    })
+
+    await user.click(screen.getByRole("button", { name: /add skill/i }))
+    const option = screen.getByRole("button", { name: /supabase\/skills/ })
+    expect(option.getAttribute("aria-pressed")).toBe("true")
+    expect(screen.getByTestId("skill-selected-check")).toBeTruthy()
+
+    await user.click(option)
+    expect(attachSkill).not.toHaveBeenCalled()
+  })
+
+  it("shows a spinner while skills load", async () => {
+    curatedLoading = true
+    const user = userEvent.setup()
+    renderPanel()
+
+    await user.click(screen.getByRole("button", { name: /no skills configured/i }))
+    expect(screen.getByRole("status", { name: "Loading" })).toBeTruthy()
   })
 
   it("lists attached skills and supports removal", async () => {
