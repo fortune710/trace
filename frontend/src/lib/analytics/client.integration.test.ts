@@ -46,14 +46,18 @@ describe("analytics client with the real PostHog SDK", () => {
 
     const event = captured.find((item) => item.event === "$pageview")
     expect(event?.properties.platform).toBe("web")
+    expect(event?.properties).not.toHaveProperty("native_os_version")
   })
 
-  it("reports tauri inside the desktop webview", () => {
+  it("reports tauri and the real OS version inside the desktop webview", () => {
     vi.stubGlobal("isTauri", true)
+    // What the Tauri OS plugin injects before any page script runs.
+    vi.stubGlobal("__TAURI_OS_PLUGIN_INTERNALS__", { version: "27.2.1" })
     resetAnalytics()
     trackEvent("auth_sign_in_submitted")
 
     const event = captured.find((item) => item.event === "auth_sign_in_submitted")
     expect(event?.properties.platform).toBe("tauri")
+    expect(event?.properties.native_os_version).toBe("27.2.1")
   })
 })

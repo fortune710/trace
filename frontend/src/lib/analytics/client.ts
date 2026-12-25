@@ -1,6 +1,9 @@
 import posthog, { type CaptureResult, type PostHog, type Properties } from "posthog-js"
 
-import { getRuntimeKind } from "@/hooks/use-runtime-environment"
+import {
+  getNativeOsVersion,
+  getRuntimeKind,
+} from "@/hooks/use-runtime-environment"
 import {
   getAnalyticsConfig,
   type AnalyticsConfig,
@@ -42,10 +45,13 @@ function client(): PostHog | null {
 }
 
 function appSuperProperties() {
+  const nativeOsVersion = getNativeOsVersion()
+
   return {
     app_surface: state.config.appSurface,
     // Detected while running, unlike `app_surface`, which the build mode sets.
     platform: getRuntimeKind(),
+    ...(nativeOsVersion ? { native_os_version: nativeOsVersion } : {}),
     app_environment: state.config.environment,
     app_version: import.meta.env.VITE_APP_VERSION ?? "0.0.0",
   }
