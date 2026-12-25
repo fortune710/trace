@@ -109,6 +109,19 @@ class ResourceUnavailable(AuthError):
         )
 
 
+class SkillUnsupported(AuthError):
+    """A catalog skill that cannot be attached, however often it is retried."""
+
+    def __init__(self, *, code: str, message: str) -> None:
+        super().__init__(
+            code=code,
+            message=message,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            event="resource",
+            reason="unsupported_skill",
+        )
+
+
 class GithubAuthorizationRequired(AuthError):
     def __init__(self) -> None:
         super().__init__(
