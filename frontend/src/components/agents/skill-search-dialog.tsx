@@ -6,6 +6,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
+import { SlidingHighlight } from "@/components/agents/sliding-highlight"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -107,64 +108,67 @@ export function SkillSearchDialog({
       )
     }
 
+    // Keyed so that a new set of results starts without a highlight.
     return (
-      <ol>
-        {skills.map((skill, index) => {
-          // Show the checkmark as soon as the skill is clicked, not only
-          // once the refreshed agent arrives.
-          const selected =
-            attachedSkillIds.has(skill.id) ||
-            (attachSkill.isPending && attachSkill.variables === skill.id)
-          const unavailable = selected || attachSkill.isPending || disabled
+      <SlidingHighlight key={isSearching ? deferredQuery : ""}>
+        <ol>
+          {skills.map((skill, index) => {
+            // Show the checkmark as soon as the skill is clicked, not only
+            // once the refreshed agent arrives.
+            const selected =
+              attachedSkillIds.has(skill.id) ||
+              (attachSkill.isPending && attachSkill.variables === skill.id)
+            const unavailable = selected || attachSkill.isPending || disabled
 
-          return (
-            <li key={skill.id}>
-              <button
-                type="button"
-                aria-pressed={selected}
-                aria-disabled={unavailable}
-                onClick={() => {
-                  if (!unavailable) {
-                    handleAttach(skill)
-                  }
-                }}
-                className="flex min-h-11 w-full items-center gap-3.5 rounded-md pr-3 pl-3.75 text-left text-sm outline-none hover:bg-white/6 focus-visible:bg-white/6 focus-visible:ring-1 focus-visible:ring-white/25 aria-disabled:cursor-default"
-              >
-                <span
-                  aria-hidden="true"
-                  className="shrink-0 text-xs text-muted-foreground tabular-nums"
+            return (
+              <li key={skill.id}>
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  aria-disabled={unavailable}
+                  onClick={() => {
+                    if (!unavailable) {
+                      handleAttach(skill)
+                    }
+                  }}
+                  className="relative flex min-h-11 w-full items-center gap-3.5 rounded-md pr-3 pl-3.75 text-left text-sm outline-none focus-visible:ring-1 focus-visible:ring-white/25 aria-disabled:cursor-default"
                 >
-                  {index + 1}.
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col py-1.5">
-                  <span className="truncate">
-                    <HighlightedName
-                      name={skill.name}
-                      query={isSearching ? deferredQuery : ""}
-                    />
+                  <span
+                    aria-hidden="true"
+                    className="shrink-0 text-xs text-muted-foreground tabular-nums"
+                  >
+                    {index + 1}.
                   </span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {skill.source}
-                    {typeof skill.installs === "number"
-                      ? ` · ${skill.installs.toLocaleString()} installs`
-                      : ""}
+                  <span className="flex min-w-0 flex-1 flex-col py-1.5">
+                    <span className="truncate">
+                      <HighlightedName
+                        name={skill.name}
+                        query={isSearching ? deferredQuery : ""}
+                      />
+                    </span>
+                    <span className="truncate text-xs text-muted-foreground">
+                      {skill.source}
+                      {typeof skill.installs === "number"
+                        ? ` · ${skill.installs.toLocaleString()} installs`
+                        : ""}
+                    </span>
                   </span>
-                </span>
-                <span className="flex size-4 shrink-0 items-center justify-center">
-                  {selected ? (
-                    <HugeiconsIcon
-                      icon={Tick02Icon}
-                      size={16}
-                      strokeWidth={2.25}
-                      data-testid="skill-selected-check"
-                    />
-                  ) : null}
-                </span>
-              </button>
-            </li>
-          )
-        })}
-      </ol>
+                  <span className="flex size-4 shrink-0 items-center justify-center">
+                    {selected ? (
+                      <HugeiconsIcon
+                        icon={Tick02Icon}
+                        size={16}
+                        strokeWidth={2.25}
+                        data-testid="skill-selected-check"
+                      />
+                    ) : null}
+                  </span>
+                </button>
+              </li>
+            )
+          })}
+        </ol>
+      </SlidingHighlight>
     )
   }
 

@@ -26,6 +26,14 @@ const skill = {
   installs: 18240,
 }
 
+const otherSkill = {
+  id: "vercel-labs/skills/find-skills",
+  slug: "find-skills",
+  name: "find-skills",
+  source: "vercel-labs/skills",
+  installs: 98310,
+}
+
 const corsHeaders = {
   "access-control-allow-credentials": "true",
   "access-control-allow-origin": "http://127.0.0.1:5173",
@@ -66,7 +74,7 @@ async function mockAgentApi(page: Page, catalogReady: Promise<void>) {
     }
     if (pathname === "/api/v1/skills/curated") {
       await catalogReady
-      await fulfillJson(route, { data: [skill] })
+      await fulfillJson(route, { data: [skill, otherSkill] })
       return
     }
     if (
@@ -103,6 +111,18 @@ test("selecting a skill from the search popover attaches and checks it", async (
   const option = dialog.getByRole("button", { name: /postgres-best-practices/ })
   await expect(option).toHaveAttribute("aria-pressed", "false")
   await expect(dialog.getByTestId("skill-selected-check")).toHaveCount(0)
+
+  const highlight = dialog.getByTestId("sliding-highlight")
+  for (const row of [
+    option,
+    dialog.getByRole("button", { name: /find-skills/ }),
+  ]) {
+    await row.hover()
+    await expect(highlight).toHaveCSS("opacity", "1")
+    await expect
+      .poll(async () => (await highlight.boundingBox())?.y)
+      .toBeCloseTo((await row.boundingBox())!.y, 0)
+  }
 
   await option.click()
 
