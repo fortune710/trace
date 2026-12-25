@@ -115,16 +115,16 @@ async function forgetFolderIfUnused(
 ): Promise<void> {
   if (!canonicalPath) return
 
-  const rows = await database.select<{ source_id: string }>(
-    "SELECT source_id FROM local_sources WHERE canonical_path = $1 LIMIT 1",
-    [canonicalPath],
-  )
-  if (rows.length === 0) {
-    try {
+  try {
+    const rows = await database.select<{ source_id: string }>(
+      "SELECT source_id FROM local_sources WHERE canonical_path = $1 LIMIT 1",
+      [canonicalPath],
+    )
+    if (rows.length === 0) {
       await invoke("forget_local_folder", { canonicalPath })
-    } catch {
-      // The source is already removed, so a failure here must not undo that.
     }
+  } catch {
+    // The source is already removed, so a failure here must not undo that.
   }
 }
 

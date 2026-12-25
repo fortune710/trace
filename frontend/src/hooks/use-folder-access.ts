@@ -23,7 +23,11 @@ export function useFolderAccess(sourceId: string) {
       const granted = await invoke<boolean>("has_local_folder_access", {
         canonicalPath,
       })
-      return { canonicalPath, granted }
+      return {
+        canonicalPath,
+        granted,
+        available: source.availability === "available",
+      }
     },
   })
 
@@ -37,7 +41,8 @@ export function useFolderAccess(sourceId: string) {
         await database.revalidate(accountId!, sourceId)
       }
     },
-    onSuccess: () => queryClient.invalidateQueries({ queryKey }),
+    // Access may have been granted even when checking the folder then failed.
+    onSettled: () => queryClient.invalidateQueries({ queryKey }),
   })
 
   return { access, reconnect }

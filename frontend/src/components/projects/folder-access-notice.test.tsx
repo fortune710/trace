@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { FolderAccessNotice } from "@/components/projects/folder-access-notice"
@@ -54,7 +54,8 @@ const reconnectButton = () =>
 describe("folder access notice", () => {
   beforeEach(() => {
     invoke.mockReset()
-    resolve.mockResolvedValue({ canonicalPath })
+    resolve.mockResolvedValue({ canonicalPath, availability: "available" })
+    revalidate.mockResolvedValue(undefined)
     runtime.isTauri = true
   })
 
@@ -91,6 +92,43 @@ describe("folder access notice", () => {
     expect(revalidate).toHaveBeenCalledWith("account-a", "source-a")
   })
 
+  it("stays while the folder still needs checking, even with access", async () => {
+    resolve.mockResolvedValue({ canonicalPath, availability: "unreadable" })
+    answer({ has_local_folder_access: () => true })
+
+    renderNotice()
+
+    expect(await reconnectButton()).toBeTruthy()
+  })
+
+  it("asks again about access when checking the folder fails after reconnecting", async () => {
+    let granted = false
+    let availability = "available"
+    resolve.mockImplementation(async () => ({ canonicalPath, availability }))
+    // A failed check also marks the saved source as unavailable.
+    revalidate.mockImplementation(async () => {
+      availability = "unreadable"
+      throw new Error("unreadable")
+    })
+    answer({
+      has_local_folder_access: () => granted,
+      reconnect_local_folder: () => {
+        granted = true
+        return true
+      },
+    })
+    renderNotice()
+
+    fireEvent.click(await reconnectButton())
+
+    await screen.findByRole("alert")
+    await waitFor(() =>
+      expect(
+        invoke.mock.calls.filter(([command]) => command === "has_local_folder_access"),
+      ).toHaveLength(2),
+    )
+  })
+
   it("explains that a different folder was chosen", async () => {
     answer({
       has_local_folder_access: () => false,
@@ -110,10 +148,12 @@ describe("folder access notice", () => {
   it.each([
     ["a GitHub project", { ...project, source: "github" } as Project, true],
     ["the web app", project, false],
-  ])("does nothing for %s", (_name, shown, isTauri) => {
+  ])("does nothing for %s", async (_name, shown, isTauri) => {
     runtime.isTauri = isTauri
 
     renderNotice(shown)
+    // Give a lookup that should not have started the chance to reach Rust.
+    await act(() => new Promise((done) => setTimeout(done, 20)))
 
     expect(invoke).not.toHaveBeenCalled()
   })

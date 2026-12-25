@@ -85,11 +85,12 @@ pub fn run() {
         )
         .setup(move |app| {
             let app_data = app.path().app_data_dir()?;
-            app.manage(desktop_http::DesktopHttp::open(
-                app_data.join("session-cookies.json"),
-            )?);
-            let folders =
-                granted_folders::GrantedFolders::load(app_data.join("granted-folders.json"));
+            let cookies = app_data.join("session-cookies.json");
+            let granted = app_data.join("granted-folders.json");
+            private_file::hide_from_page(app, &cookies)?;
+            private_file::hide_from_page(app, &granted)?;
+            app.manage(desktop_http::DesktopHttp::open(cookies)?);
+            let folders = granted_folders::GrantedFolders::load(granted);
             granted_folders::restore(app, &folders);
             app.manage(folders);
             if cfg!(debug_assertions) {

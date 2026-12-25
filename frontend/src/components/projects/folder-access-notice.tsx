@@ -15,7 +15,8 @@ function LocalFolderAccess({ sourceId }: { sourceId: string }) {
   const { access, reconnect } = useFolderAccess(sourceId)
   const folder = access.data
 
-  if (!folder || folder.granted) {
+  // A review also needs the folder to have passed its last check.
+  if (!folder || (folder.granted && folder.available)) {
     return null
   }
 
