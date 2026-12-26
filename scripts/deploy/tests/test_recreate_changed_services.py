@@ -330,7 +330,13 @@ class DeployFlowTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
 
     def run_deploy(
-        self, compose, *, dry_run=False, service_files=None, recreate_last=()
+        self,
+        compose,
+        *,
+        dry_run=False,
+        service_files=None,
+        recreate_first=(),
+        recreate_last=(),
     ):
         def fake_run(command):
             if command[:3] == ["docker", "image", "inspect"]:
@@ -367,6 +373,7 @@ class DeployFlowTests(unittest.TestCase):
                 skip_build=False,
                 wait_timeout=10,
                 service_files=service_files,
+                recreate_first=recreate_first,
                 recreate_last=recreate_last,
                 run=fake_run,
                 compose=compose,
@@ -412,6 +419,56 @@ class DeployFlowTests(unittest.TestCase):
             [("up", ("backend",), True), ("up", ("worker",), True), ("up", (), False)],
         )
         self.assertEqual(compose.stop_timeouts, {("worker",): 900})
+
+    def test_recreate_first_services_get_a_step_each_before_the_others(self):
+        services = {name: {} for name in ("nginx", "api", "email", "review", "cache")}
+        services["nginx"] = {"depends_on": {"api": {}}}
+        services["api"] = {"depends_on": {"cache": {}}}
+        changed = ["api", "cache", "email", "nginx", "review"]
+
+        steps = recreate.restart_steps(
+            services, changed, first=["api", "nginx"], last=["review"]
+        )
+
+        self.assertEqual(
+            steps, [["cache"], ["api"], ["nginx"], ["email"], ["review"]]
+        )
+
+    def test_recreate_first_skips_services_that_did_not_change(self):
+        services = {"nginx": {"depends_on": {"api": {}}}, "api": {}, "email": {}}
+
+        steps = recreate.restart_steps(
+            services, ["api", "email"], first=["api", "nginx"]
+        )
+
+        self.assertEqual(steps, [["api"], ["email"]])
+
+    def test_api_is_recreated_before_a_slow_worker_is_stopped(self):
+        services = services_model()
+        services["backend"]["stop_grace_period"] = "1m15s"
+        compose = FakeCompose(services, {})
+        compose.running = self.healthy_running(compose)
+        for name in ("backend", "worker"):
+            compose.running[name] = {**compose.running[name], "image": "sha256:old"}
+
+        code, output = self.run_deploy(compose, recreate_first=["backend"])
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            [call for call in compose.calls if call[0] == "up"],
+            [("up", ("backend",), True), ("up", ("worker",), True), ("up", (), False)],
+        )
+        self.assertEqual(compose.stop_timeouts, {("backend",): 75})
+
+    def test_a_service_cannot_be_both_first_and_last(self):
+        compose = FakeCompose(services_model(), {})
+
+        with self.assertRaisesRegex(recreate.DeployError, "both first and last"):
+            self.run_deploy(
+                compose, recreate_first=["worker"], recreate_last=["worker"]
+            )
+
+        self.assertEqual(compose.calls, [])
 
     def test_unknown_recreate_last_service_is_rejected_before_anything_runs(self):
         compose = FakeCompose(services_model(), {})

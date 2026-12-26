@@ -252,6 +252,8 @@ jobs:
               --env-file .env.production \
               -f compose.production.yaml \
               --service-file nginx=config/nginx \
+              --recreate-first backend \
+              --recreate-first nginx \
               --recreate-last review-execution-worker \
               --state-dir /var/lib/trace/deploy-state
             docker compose --env-file .env.production -f compose.production.yaml exec -T nginx nginx -t
