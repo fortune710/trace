@@ -225,6 +225,17 @@ export function trackEvent<T extends AnalyticsEventName>(
   )
 }
 
+/**
+ * Make sure a failure can be watched back in session replay. Where a replay is
+ * not already recording, it starts here.
+ */
+export function recordSessionForError() {
+  const instance = client()
+  if (!instance || instance.sessionRecordingStarted()) return
+
+  instance.startSessionRecording(true)
+}
+
 export function captureAnalyticsException(
   error: unknown,
   properties?: Record<string, unknown>,

@@ -5,6 +5,7 @@ export {
   identifyUser,
   initAnalytics,
   logAnalytics,
+  recordSessionForError,
   registerRouteContext,
   resetAnalytics,
   trackEvent,
