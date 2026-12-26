@@ -33,14 +33,47 @@ export function openNotificationStream(
     return () => undefined
   }
 
-  const source = new EventSource(url, { withCredentials: true })
+  return openBrowserStream(url, handlers)
+}
+
+/**
+ * EventSource reconnects by itself after a dropped connection, but gives up for
+ * good on an error response, such as the proxy's while the server restarts.
+ */
+function openBrowserStream(
+  url: string,
+  handlers: NotificationStreamHandlers,
+): () => void {
+  let source: EventSource
+  let delay = RETRY_MS
+  let retry: number | undefined
+
   const listener = (event: MessageEvent<string>) =>
     handlers.onNotification(event.data)
-  source.onopen = handlers.onOpen
-  source.addEventListener("notification", listener as EventListener)
+
+  const connect = () => {
+    source = new EventSource(url, { withCredentials: true })
+    source.addEventListener("notification", listener as EventListener)
+    source.onopen = () => {
+      delay = RETRY_MS
+      handlers.onOpen()
+    }
+    source.onerror = () => {
+      if (source.readyState !== EventSource.CLOSED) {
+        return
+      }
+
+      retry = window.setTimeout(connect, delay)
+      delay = Math.min(delay * 2, MAX_RETRY_MS)
+    }
+  }
+
+  connect()
 
   return () => {
+    window.clearTimeout(retry)
     source.onopen = null
+    source.onerror = null
     source.close()
   }
 }

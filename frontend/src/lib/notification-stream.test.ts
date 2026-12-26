@@ -9,11 +9,11 @@ const desktop = vi.hoisted(() => {
     onmessage: (event: unknown) => void = () => undefined
   }
 
-  return { invoke: vi.fn(), FakeChannel }
+  return { invoke: vi.fn(), isTauri: vi.fn(() => true), FakeChannel }
 })
 
 vi.mock("@tauri-apps/api/core", () => ({
-  isTauri: () => true,
+  isTauri: desktop.isTauri,
   invoke: desktop.invoke,
   Channel: desktop.FakeChannel,
 }))
@@ -107,5 +107,92 @@ describe("desktop notification stream", () => {
     expect(calls("desktop_notifications_close")).toEqual([{ streamId }])
     expect(calls("desktop_notifications_open")).toHaveLength(1)
     expect(handlers.onNotification).not.toHaveBeenCalled()
+  })
+})
+
+class FakeEventSource {
+  static readonly CONNECTING = 0
+  static readonly CLOSED = 2
+  static instances: FakeEventSource[] = []
+  readyState = FakeEventSource.CONNECTING
+  onopen: (() => void) | null = null
+  onerror: (() => void) | null = null
+  close = vi.fn()
+  readonly listeners = new Map<string, (event: { data: string }) => void>()
+
+  constructor() {
+    FakeEventSource.instances.push(this)
+  }
+
+  addEventListener(type: string, listener: (event: { data: string }) => void) {
+    this.listeners.set(type, listener)
+  }
+
+  fail(readyState: number) {
+    this.readyState = readyState
+    this.onerror?.()
+  }
+}
+
+describe("browser notification stream", () => {
+  const opened = () => FakeEventSource.instances.length
+  const current = () => FakeEventSource.instances.at(-1)!
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    desktop.isTauri.mockReturnValue(false)
+    FakeEventSource.instances = []
+    vi.stubGlobal("EventSource", FakeEventSource)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+    desktop.isTauri.mockReturnValue(true)
+  })
+
+  it("opens a new stream after an error response, waiting longer each time", async () => {
+    const { handlers, stop } = listen()
+
+    current().fail(FakeEventSource.CLOSED)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(opened()).toBe(2)
+
+    current().fail(FakeEventSource.CLOSED)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(opened()).toBe(2)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(opened()).toBe(3)
+
+    current().onopen?.()
+    current().listeners.get("notification")?.({ data: '{"id":"1"}' })
+    expect(handlers.onOpen).toHaveBeenCalledTimes(1)
+    expect(handlers.onNotification.mock.calls).toEqual([['{"id":"1"}']])
+
+    current().fail(FakeEventSource.CLOSED)
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(opened()).toBe(4)
+    stop()
+  })
+
+  it("leaves a dropped connection for the browser to retry", async () => {
+    const { stop } = listen()
+
+    current().fail(FakeEventSource.CONNECTING)
+    await vi.advanceTimersByTimeAsync(120_000)
+
+    expect(opened()).toBe(1)
+    stop()
+  })
+
+  it("does not reopen the stream once stopped", async () => {
+    const { stop } = listen()
+
+    current().fail(FakeEventSource.CLOSED)
+    stop()
+    await vi.advanceTimersByTimeAsync(120_000)
+
+    expect(opened()).toBe(1)
+    expect(current().close).toHaveBeenCalledTimes(1)
   })
 })
