@@ -6,6 +6,7 @@ from audit.config import get_audit_settings
 from audit.immudb import ImmudbAuditStore
 from audit.worker import AuditDeliveryWorker
 from db.session import get_engine
+from workers.shutdown import catch_stop_signals
 
 
 def main() -> None:
@@ -21,7 +22,7 @@ def main() -> None:
         outbox_retention_days=settings.outbox_retention_days,
         dead_letter_retention_days=settings.dead_letter_retention_days,
     )
-    worker.run_forever()
+    worker.run_forever(should_stop=catch_stop_signals())
 
 
 if __name__ == "__main__":

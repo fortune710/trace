@@ -15,12 +15,15 @@ logger = logging.getLogger(__name__)
 
 class NotificationBroker:
     def __init__(self) -> None:
-        self._subscribers: defaultdict[UUID, set[asyncio.Queue[UUID]]] = defaultdict(
-            set
+        # A queued None tells a stream to end.
+        self._subscribers: defaultdict[UUID, set[asyncio.Queue[UUID | None]]] = (
+            defaultdict(set)
         )
+        self._closing = False
         self._task: asyncio.Task[None] | None = None
 
     def start(self) -> None:
+        self.start_accepting_streams()
         running_loop = asyncio.get_running_loop()
         if self._task is not None and (
             self._task.done() or self._task.get_loop() is not running_loop
@@ -44,12 +47,31 @@ class NotificationBroker:
             except asyncio.CancelledError:
                 pass
 
-    def subscribe(self, owner_id: UUID) -> asyncio.Queue[UUID]:
-        queue: asyncio.Queue[UUID] = asyncio.Queue(maxsize=100)
+    def subscribe(self, owner_id: UUID) -> asyncio.Queue[UUID | None]:
+        queue: asyncio.Queue[UUID | None] = asyncio.Queue(maxsize=100)
         self._subscribers[owner_id].add(queue)
+        if self._closing:
+            queue.put_nowait(None)
         return queue
 
-    def unsubscribe(self, owner_id: UUID, queue: asyncio.Queue[UUID]) -> None:
+    def start_accepting_streams(self) -> None:
+        self._closing = False
+
+    def close_streams(self) -> None:
+        """End every open stream, and any that subscribes from now on.
+
+        A stream never finishes by itself, so a server waiting for its responses
+        to complete would wait until it was killed.
+        """
+
+        self._closing = True
+        for queues in tuple(self._subscribers.values()):
+            for queue in queues:
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(None)
+
+    def unsubscribe(self, owner_id: UUID, queue: asyncio.Queue[UUID | None]) -> None:
         self._subscribers[owner_id].discard(queue)
         if not self._subscribers[owner_id]:
             self._subscribers.pop(owner_id, None)

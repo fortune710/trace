@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
@@ -240,7 +241,12 @@ class RemediationPullRequestWorker:
             },
         )
 
-    def run_forever(self, *, poll_seconds: float = 1.0) -> None:
-        while True:
+    def run_forever(
+        self,
+        *,
+        poll_seconds: float = 1.0,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> None:
+        while not should_stop():
             if not self.run_once():
                 time.sleep(poll_seconds)

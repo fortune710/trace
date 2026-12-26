@@ -22,6 +22,7 @@ from external_repositories.service import (
 )
 from repository_intelligence import models
 from repository_intelligence.service import persist_analysis
+from workers.shutdown import catch_stop_signals
 
 logger = logging.getLogger("trace.repository_intelligence")
 
@@ -134,7 +135,8 @@ def main() -> None:
             engine=engine, credential_service=credentials, settings=settings
         ),
     )
-    while True:
+    should_stop = catch_stop_signals()
+    while not should_stop():
         if not worker.run_once():
             time.sleep(2)
 

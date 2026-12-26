@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -206,9 +207,14 @@ class AuditDeliveryWorker:
             )
             return result.rowcount or 0
 
-    def run_forever(self, *, poll_seconds: float = 1.0) -> None:
+    def run_forever(
+        self,
+        *,
+        poll_seconds: float = 1.0,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> None:
         last_compaction = 0.0
-        while True:
+        while not should_stop():
             processed = self.run_once()
             now = time.monotonic()
             if now - last_compaction >= 60:

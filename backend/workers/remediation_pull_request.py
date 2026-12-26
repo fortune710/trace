@@ -10,6 +10,7 @@ from db.session import get_engine
 from external_repositories.service import RepositoryService
 from remediations.pull_request_worker import RemediationPullRequestWorker
 from remediations.service import RemediationPullRequestService
+from workers.shutdown import catch_stop_signals
 
 
 def main() -> None:
@@ -36,7 +37,7 @@ def main() -> None:
         engine=engine,
         service=service,
         audit_recorder=audit_recorder,
-    ).run_forever()
+    ).run_forever(should_stop=catch_stop_signals())
 
 
 if __name__ == "__main__":

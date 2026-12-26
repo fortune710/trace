@@ -7,6 +7,7 @@ from remediations.dispatch import (
     RabbitMQRemediationPullRequestPublisher,
     RemediationPullRequestOutboxWorker,
 )
+from workers.shutdown import catch_stop_signals
 
 
 def main() -> None:
@@ -23,7 +24,7 @@ def main() -> None:
         retry_base_seconds=settings.retry_base_seconds,
         retry_max_seconds=settings.retry_max_seconds,
         processing_timeout_seconds=settings.processing_timeout_seconds,
-    ).run_forever(poll_seconds=settings.poll_seconds)
+    ).run_forever(poll_seconds=settings.poll_seconds, should_stop=catch_stop_signals())
 
 
 if __name__ == "__main__":

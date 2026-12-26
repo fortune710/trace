@@ -365,7 +365,12 @@ class ReviewDispatchWorker:
             },
         )
 
-    def run_forever(self, *, poll_seconds: float = 1.0) -> None:
-        while True:
+    def run_forever(
+        self,
+        *,
+        poll_seconds: float = 1.0,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> None:
+        while not should_stop():
             if not self.run_once():
                 time.sleep(poll_seconds)
