@@ -6,7 +6,7 @@ from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from audit.emit import enqueue_audit
+from audit.emit import enqueue_audit_off_loop
 from audit.outbox import AuditRecorder
 from auth.audit import AuditHasher, log_auth_event
 
@@ -330,7 +330,7 @@ def install_auth_error_handlers(
             user_agent=request.headers.get("user-agent"),
         )
         is_review_submission = _is_review_submission(request)
-        enqueue_audit(
+        await enqueue_audit_off_loop(
             audit_recorder,
             event_type=(
                 "review.submission.rejected"
@@ -379,7 +379,7 @@ def install_auth_error_handlers(
             user_agent=request.headers.get("user-agent"),
         )
         is_review_submission = _is_review_submission(request)
-        enqueue_audit(
+        await enqueue_audit_off_loop(
             audit_recorder,
             event_type=(
                 "review.submission.rejected"

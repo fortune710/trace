@@ -68,6 +68,9 @@ const requests: Record<string, Record<string, unknown[]>> = {
     create: [none, "idempotency-key"],
     get: ["review-1"],
   },
+  searchApi: {
+    search: ["auth"],
+  },
   findingsApi: {
     list: [{ ...page, reviewId: "review-1" }],
     get: ["finding-1"],

@@ -22,6 +22,7 @@ def test_resource_endpoints_are_composed_under_v1_only():
         "/api/v1/remediations/{remediation_id}/pull-request",
         "/api/v1/repositories",
         "/api/v1/repositories/{repository_identifier}/branches",
+        "/api/v1/search",
     }
     assert expected <= paths
     assert not {"/projects", "/agents", "/reviews", "/credentials"} & paths

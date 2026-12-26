@@ -8,6 +8,8 @@ const posthogMocks = vi.hoisted(() => ({
   captureException: vi.fn(),
   register: vi.fn(),
   setPersonProperties: vi.fn(),
+  sessionRecordingStarted: vi.fn(),
+  startSessionRecording: vi.fn(),
   logger: {
     info: vi.fn(),
     warn: vi.fn(),
@@ -31,6 +33,7 @@ import {
   identifyUser,
   initAnalytics,
   logAnalytics,
+  recordSessionForError,
   resetAnalytics,
   trackEvent,
 } from "@/lib/analytics/client"
@@ -92,6 +95,32 @@ describe("analytics client", () => {
     expect(options.session_recording.recordBody).toBe(false)
     expect(options.session_recording.recordHeaders).toBe(false)
     expect(options.logs.captureConsoleLogs).toBe(false)
+  })
+
+  it("starts recording for an error only when not already recording", () => {
+    recordSessionForError()
+    initAnalytics({ key: "phc_test", environment: "production" })
+    __setAnalyticsStateForTests({ initialized: true })
+    expect(posthogMocks.startSessionRecording).not.toHaveBeenCalled()
+
+    posthogMocks.sessionRecordingStarted.mockReturnValueOnce(true)
+    recordSessionForError()
+    expect(posthogMocks.startSessionRecording).not.toHaveBeenCalled()
+
+    posthogMocks.sessionRecordingStarted.mockReturnValueOnce(false)
+    recordSessionForError()
+    expect(posthogMocks.startSessionRecording).toHaveBeenCalledWith(true)
+  })
+
+  it("keeps search text out of the request URLs a replay records", () => {
+    initAnalytics({ key: "phc_test", environment: "production" })
+    const [, options] = posthogMocks.init.mock.calls[0]
+
+    const request = options.session_recording.maskCapturedNetworkRequestFn({
+      name: "https://api.trace.local/api/v1/search?q=payroll+export",
+    })
+
+    expect(request.name).not.toContain("payroll")
   })
 
   it("identifies once and resets on logout", () => {

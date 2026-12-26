@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { PencilEdit02Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Link, useParams } from "react-router-dom"
+import { Link, useParams, useSearchParams } from "react-router-dom"
 
 import { AgentAvatar } from "@/components/agents/agent-avatar"
 import { AgentDetailsPageSkeleton } from "@/components/agents/agent-details-page-skeleton"
@@ -339,7 +339,11 @@ function ModelSettings({ agent, disabled }: { agent: Agent; disabled: boolean })
 
 export function AgentDetailsPage() {
   const { agentId } = useParams()
-  const [activeTab, setActiveTab] = useState<AgentTab>("personality")
+  // Kept in the address so that search can link straight to a tab.
+  const [searchParams, setSearchParams] = useSearchParams()
+  const requestedTab = searchParams.get("tab")
+  const activeTab: AgentTab =
+    tabs.find((tab) => tab.id === requestedTab)?.id ?? "personality"
   const [isDisableOpen, setIsDisableOpen] = useState(false)
   const [isAvatarEditorOpen, setIsAvatarEditorOpen] = useState(false)
   const agent = useAgent(agentId)
@@ -475,7 +479,15 @@ export function AgentDetailsPage() {
                   id={`agent-${tab.id}-tab`}
                   aria-selected={activeTab === tab.id}
                   aria-controls={`agent-${tab.id}-panel`}
-                  onClick={() => setActiveTab(tab.id)}
+                  onClick={() =>
+                    setSearchParams(
+                      (params) => {
+                        params.set("tab", tab.id)
+                        return params
+                      },
+                      { replace: true },
+                    )
+                  }
                   className={`mr-5 border-b-2 px-1 pb-3 text-sm transition-colors ${
                     activeTab === tab.id
                       ? "border-foreground text-foreground"

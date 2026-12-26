@@ -20,6 +20,22 @@ export type AnalyticsEventMap = {
   navigation_sidebar_clicked: { destination: string }
   landing_cta_clicked: { cta: string }
 
+  // Search. The query, and the names it finds, are never sent. The server
+  // reports its own `search_performed` and `search_failed`.
+  search_opened: { source: "sidebar" | "shortcut" }
+  search_submitted: { query_length: number; word_count: number }
+  search_request_failed: {
+    status?: number
+    error_code: string
+    query_length: number
+    word_count: number
+  }
+  search_result_clicked: {
+    result_type: "project" | "agent" | "finding" | "skill"
+    position: number
+    match: "exact" | "prefix" | "substring" | "typo"
+  }
+
   // Projects / repos
   project_create_submitted: { source: "github" | "local"; category: string }
   project_create_succeeded: { source: "github" | "local"; category: string }

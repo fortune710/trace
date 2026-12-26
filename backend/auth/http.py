@@ -20,6 +20,7 @@ def install_auth_cors(app: FastAPI, settings: AuthSettings) -> None:
         allow_credentials=True,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Idempotency-Key", "X-CSRF-Token"],
-        expose_headers=["X-Request-ID"],
+        # Retry-After lets a rate-limited page say how long to wait.
+        expose_headers=["X-Request-ID", "Retry-After"],
         max_age=600,
     )

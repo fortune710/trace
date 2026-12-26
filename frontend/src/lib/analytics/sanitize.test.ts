@@ -38,6 +38,17 @@ describe("analytics sanitize", () => {
     )
   })
 
+  it("redacts the search text of the search endpoint only", () => {
+    expect(
+      sanitizeUrl("https://api.trace.app/api/v1/search?q=payroll&limit=5"),
+    ).toBe(
+      `https://api.trace.app/api/v1/search?q=${encodeURIComponent(REDACTED)}&limit=5`,
+    )
+    expect(
+      sanitizeUrl("https://api.trace.app/api/v1/skills/search?q=postgres"),
+    ).toBe("https://api.trace.app/api/v1/skills/search?q=postgres")
+  })
+
   it("redacts sensitive property keys and nested values", () => {
     expect(
       sanitizeProperties({

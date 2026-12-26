@@ -7,6 +7,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react"
 
 import { SlidingHighlight } from "@/components/agents/sliding-highlight"
+import { HighlightedName } from "@/components/search/highlighted-name"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -23,23 +24,6 @@ import {
   useSkillsSearch,
 } from "@/hooks/use-agents"
 import { ApiError, type SkillsCatalogSkill } from "@/lib/api"
-
-function HighlightedName({ name, query }: { name: string; query: string }) {
-  const start = query ? name.toLowerCase().indexOf(query.toLowerCase()) : -1
-
-  if (start === -1) {
-    return name
-  }
-
-  const end = start + query.length
-  return (
-    <>
-      {name.slice(0, start)}
-      <strong className="font-semibold">{name.slice(start, end)}</strong>
-      {name.slice(end)}
-    </>
-  )
-}
 
 export function SkillSearchDialog({
   agentId,

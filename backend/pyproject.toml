@@ -32,6 +32,9 @@ dependencies = [
     # Patched Trail of Bits fork of orjson, which has unpatched memory-safety
     # advisories. The "orjson" extra keeps `import orjson` working.
     "meteorjson[orjson]>=3.13.0",
+    "posthog>=7",
+    "opentelemetry-sdk>=1.40",
+    "opentelemetry-exporter-otlp-proto-http>=1.40",
 ]
 
 [dependency-groups]
@@ -58,7 +61,7 @@ markers = [
 per-file-ignores = { "db/models.py" = ["RUF012"] }
 
 [tool.mypy]
-files = ["auth", "db", "main.py", "workers"]
+files = ["auth", "db", "main.py", "search", "workers"]
 check_untyped_defs = true
 warn_unused_ignores = true
 

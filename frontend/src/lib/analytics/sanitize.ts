@@ -80,6 +80,14 @@ function redactParams(params: URLSearchParams): boolean {
   return redacted
 }
 
+// What a user searches their own work for is private, and replays record the
+// URL of every request.
+function redactSearchText(url: URL): void {
+  if (url.pathname.endsWith("/api/v1/search") && url.searchParams.has("q")) {
+    url.searchParams.set("q", REDACTED)
+  }
+}
+
 // Password reset and email verification links carry their token in the fragment.
 function sanitizeFragment(hash: string): string {
   const params = new URLSearchParams(hash.slice(1))
@@ -90,6 +98,7 @@ export function sanitizeUrl(url: string): string {
   try {
     const parsed = new URL(url, typeof window !== "undefined" ? window.location.origin : "https://trace.local")
     redactParams(parsed.searchParams)
+    redactSearchText(parsed)
     return `${parsed.origin}${parsed.pathname}${parsed.search}${sanitizeFragment(parsed.hash)}`
   } catch {
     return url.replace(/([?&#](token|code|password|secret|api_key|auth)=)[^&#]*/gi, `$1${REDACTED}`)
