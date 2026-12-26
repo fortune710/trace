@@ -9,11 +9,13 @@ import { SessionBoundary } from '../components/auth/session-boundary.tsx'
 import { Toaster } from '../components/ui/toast.tsx'
 import { TooltipProvider } from '../components/ui/tooltip.tsx'
 import { DesktopOAuthBootstrap } from '../hooks/use-desktop-oauth.ts'
+import { forgetPreviousAccountsData } from '@/hooks/use-session'
 import { initAnalytics } from '@/lib/analytics'
 
 initAnalytics()
 
 const queryClient = new QueryClient()
+forgetPreviousAccountsData(queryClient)
 createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>

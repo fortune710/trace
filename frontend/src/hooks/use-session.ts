@@ -1,9 +1,40 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  hashKey,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type QueryClient,
+} from '@tanstack/react-query'
 import { authApi, isUnauthenticated, type Session } from '@/lib/api'
 import { useSessionBoundary } from '@/components/auth/session-boundary-context'
 import { resetAnalytics, trackEvent } from '@/lib/analytics'
 
 export const sessionQueryKey = ['auth', 'session'] as const
+
+/**
+ * Cached data is not keyed by account, so drop it all when a different account
+ * signs in. This runs as the session is stored, before any page can read it.
+ */
+export function forgetPreviousAccountsData(queryClient: QueryClient) {
+  const sessionHash = hashKey(sessionQueryKey)
+  let accountId: string | undefined
+
+  return queryClient.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.query.queryHash !== sessionHash) {
+      return
+    }
+    const next = (event.query.state.data as Session | null | undefined)?.user_id
+    if (!next || next === accountId) {
+      return
+    }
+    if (accountId) {
+      queryClient.removeQueries({
+        predicate: (query) => query.queryHash !== sessionHash,
+      })
+    }
+    accountId = next
+  })
+}
 
 let refreshInFlight: Promise<void> | undefined
 
