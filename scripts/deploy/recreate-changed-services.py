@@ -14,6 +14,10 @@ configuration changes.  This script adds what that does not give a deploy:
   files changed after its container started.  nginx copies ``https.conf`` into a
   temporary ``default.conf`` at startup, so ``nginx -s reload`` never picks up an
   edited file and its healthcheck reports the stale copy as unhealthy.
+* With ``--recreate-first SERVICE`` it restarts that service in a step of its
+  own before the others, in the order given, after anything it depends on that
+  changed too.  The API then does not wait for slow workers to stop, and NGINX
+  keeps running until the new API is ready.
 * With ``--recreate-last SERVICE`` it restarts a service with long jobs after
   everything else, and waits its full ``stop_grace_period`` for the job in hand.
   Compose starts no replacement until every old container in the same command
@@ -29,6 +33,7 @@ Usage (production, run from the repository root on the host)::
     python3 scripts/deploy/recreate-changed-services.py \\
         --env-file .env.production -f compose.production.yaml \\
         --state-dir /var/lib/trace/deploy-state \\
+        --recreate-first backend --recreate-first nginx \\
         --recreate-last review-execution-worker
 
 Use ``--dry-run`` to print the plan without changing anything.  The same script
@@ -325,6 +330,52 @@ def stop_grace_seconds(definition: dict[str, Any]) -> int | None:
     return math.ceil(total)
 
 
+def dependencies(services: dict[str, Any], name: str) -> set[str]:
+    """Everything ``name`` depends on, directly or through another service."""
+
+    found: set[str] = set()
+    pending = [name]
+    while pending:
+        for dependency in services.get(pending.pop(), {}).get("depends_on") or {}:
+            if dependency not in found:
+                found.add(dependency)
+                pending.append(dependency)
+    return found
+
+
+def restart_steps(
+    services: dict[str, Any],
+    recreate: Sequence[str],
+    first: Sequence[str] = (),
+    last: Sequence[str] = (),
+) -> list[list[str]]:
+    """Split ``recreate`` into groups to restart one after the other.
+
+    Compose starts no replacement until every old container in a group has
+    stopped, so a service that must be back quickly gets a group to itself.
+    """
+
+    steps: list[list[str]] = []
+    done: set[str] = set()
+    alone = [name for name in first if name in recreate]
+    for name in alone:
+        needed = dependencies(services, name)
+        before = [
+            other
+            for other in recreate
+            if other in needed and other not in done and other not in (*alone, *last)
+        ]
+        if before:
+            steps.append(before)
+        steps.append([name])
+        done.update(before, [name])
+    others = [name for name in recreate if name not in done and name not in last]
+    if others:
+        steps.append(others)
+    steps.extend([name] for name in recreate if name in last)
+    return steps
+
+
 def build_services(services: dict[str, Any]) -> list[str]:
     return sorted(name for name, definition in services.items() if "build" in definition)
 
@@ -571,6 +622,7 @@ def deploy(
     skip_build: bool,
     wait_timeout: int,
     service_files: dict[str, list[str]] | None = None,
+    recreate_first: Sequence[str] = (),
     recreate_last: Sequence[str] = (),
     run: Runner = run_command,
     compose: Compose | None = None,
@@ -581,9 +633,13 @@ def deploy(
     services: dict[str, Any] = compose.config().get("services", {})
     if not services:
         raise DeployError("The Compose model has no services.")
-    for name in recreate_last:
-        if name not in services:
-            raise DeployError(f"--recreate-last names unknown service {name!r}.")
+    for flag, names in (("first", recreate_first), ("last", recreate_last)):
+        for name in names:
+            if name not in services:
+                raise DeployError(f"--recreate-{flag} names unknown service {name!r}.")
+    both = sorted(set(recreate_first) & set(recreate_last))
+    if both:
+        raise DeployError(f"{both[0]!r} cannot be restarted both first and last.")
     log(f"Compose model is valid: {len(services)} services.")
 
     if not skip_build and not dry_run:
@@ -621,15 +677,18 @@ def deploy(
         log("Dry run: nothing was changed.")
         return 0
 
-    first = [name for name in plan.recreate if name not in recreate_last]
-    if first:
-        log("Force-recreating: " + ", ".join(first))
-        compose.up(first, force_recreate=True, wait_timeout=wait_timeout)
-    for name in (name for name in plan.recreate if name in recreate_last):
-        seconds = stop_grace_seconds(services[name])
-        log(f"Force-recreating {name} last, after its current job (up to {seconds}s).")
+    for step in restart_steps(services, plan.recreate, recreate_first, recreate_last):
+        # A service restarted by itself for its place in the order gets its whole
+        # stop window, even if the old container was told to wait less.
+        stop_timeout = None
+        if step[0] in (*recreate_first, *recreate_last):
+            stop_timeout = stop_grace_seconds(services[step[0]])
+        if step[0] in recreate_last:
+            log(f"Force-recreating {step[0]} last, after its current job (up to {stop_timeout}s).")
+        else:
+            log("Force-recreating: " + ", ".join(step))
         compose.up(
-            [name], force_recreate=True, wait_timeout=wait_timeout, stop_timeout=seconds
+            step, force_recreate=True, wait_timeout=wait_timeout, stop_timeout=stop_timeout
         )
 
     log("Bringing up the full stack.")
@@ -688,6 +747,16 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        "--recreate-first",
+        action="append",
+        default=[],
+        metavar="SERVICE",
+        help=(
+            "Repeatable. Restart this service in a step of its own before the "
+            "others, in the order given."
+        ),
+    )
+    parser.add_argument(
         "--recreate-last",
         action="append",
         default=[],
@@ -719,6 +788,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             skip_build=arguments.skip_build,
             wait_timeout=arguments.wait_timeout,
             service_files=parse_service_files(arguments.service_file),
+            recreate_first=arguments.recreate_first,
             recreate_last=arguments.recreate_last,
         )
     except DeployError as error:
