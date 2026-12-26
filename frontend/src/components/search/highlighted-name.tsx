@@ -6,13 +6,17 @@ export function HighlightedName({
   name: string
   query: string
 }) {
-  const start = query ? name.toLowerCase().indexOf(query.toLowerCase()) : -1
+  // Matched in the name itself: lowercasing a copy can change its length, and
+  // the offsets would no longer fit the original.
+  const literal = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  const match = query ? new RegExp(literal, "iu").exec(name) : null
 
-  if (start === -1) {
+  if (!match) {
     return name
   }
 
-  const end = start + query.length
+  const start = match.index
+  const end = start + match[0].length
   return (
     <>
       {name.slice(0, start)}

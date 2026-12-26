@@ -24,8 +24,9 @@ export type SearchState =
   | { status: "rate-limited"; retryAfterSeconds?: number }
   | { status: "error"; error: Error; retry: () => void }
 
+// The same steps the server takes before it checks a search's length.
 export function normalizeSearchQuery(input: string) {
-  return input.trim().replace(/\s+/g, " ")
+  return input.normalize("NFKC").trim().replace(/\s+/g, " ")
 }
 
 function unsendableStatus(query: string): UnsendableStatus | null {

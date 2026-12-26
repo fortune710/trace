@@ -97,6 +97,15 @@ describe("useSearch", () => {
     expect(search).not.toHaveBeenCalled()
   })
 
+  it("counts a search's length after normalising it, as the server does", async () => {
+    const { rerender } = renderSearch()
+    // One character as typed, three once normalised.
+    rerender({ input: "\uFB03" })
+    await advance(300)
+
+    expect(search).toHaveBeenCalledWith("ffi")
+  })
+
   it("never shows results that belong to different input", async () => {
     const { result, rerender } = renderSearch()
     rerender({ input: "auth" })
