@@ -7,7 +7,9 @@ delays a search. Nothing is sent without a project token, or under tests.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+import threading
+import time
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from opentelemetry.exporter.otlp.proto.http.log_exporter import OTLPLogExporter
@@ -22,6 +24,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from search.logging import LOGGER_NAME
 
 SERVICE_NAME = "trace-api"
+# How long shutdown waits for queued events and logs to be sent.
+SHUTDOWN_SECONDS = 5.0
 _SEVERITY = {
     logging.INFO: SeverityNumber.INFO,
     logging.WARNING: SeverityNumber.WARN,
@@ -82,7 +86,9 @@ class SearchTelemetry:
             return
         host = (settings.posthog_host or "https://us.i.posthog.com").rstrip("/")
         try:
-            self._client = Posthog(project_api_key=token, host=host)
+            self._client = Posthog(
+                project_api_key=token, host=host, timeout=5, max_retries=1
+            )
             provider = LoggerProvider(
                 resource=Resource.create(
                     {
@@ -123,17 +129,45 @@ class SearchTelemetry:
         if self._handler is not None:
             logger.removeHandler(self._handler)
             self._handler = None
-        for close in (
-            getattr(self._client, "shutdown", None),
-            getattr(self._provider, "shutdown", None),
-        ):
-            if close is not None:
-                try:
-                    close()
-                except Exception:  # noqa: BLE001 - shutting down anyway
-                    logger.warning("search_telemetry_shutdown_failed")
+        _close_within(
+            SHUTDOWN_SECONDS,
+            [
+                close
+                for close in (
+                    getattr(self._client, "shutdown", None),
+                    getattr(self._provider, "shutdown", None),
+                )
+                if close is not None
+            ],
+        )
         self._client = None
         self._provider = None
+
+
+def _close(close: Callable[[], object]) -> None:
+    try:
+        close()
+    except Exception:  # noqa: BLE001 - shutting down anyway
+        logger.warning("search_telemetry_shutdown_failed")
+
+
+def _close_within(seconds: float, closes: list[Callable[[], object]]) -> None:
+    """Run each flush on a daemon thread and give up on all of them in time.
+
+    Neither SDK can bound its own flush, and the container is killed 30 seconds
+    after it is asked to stop, with the database and Redis still to be closed.
+    """
+
+    threads = [
+        threading.Thread(target=_close, args=(close,), daemon=True) for close in closes
+    ]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + seconds
+    for thread in threads:
+        thread.join(max(0.0, deadline - time.monotonic()))
+    if any(thread.is_alive() for thread in threads):
+        logger.warning("search_telemetry_shutdown_timed_out")
 
 
 telemetry = SearchTelemetry()

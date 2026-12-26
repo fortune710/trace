@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from typing import Any, cast
 from uuid import uuid4
@@ -17,6 +19,7 @@ from opentelemetry.sdk.logs.export import (
 )
 
 import search.routes as search_routes
+import search.telemetry as search_telemetry_module
 from auth.audit import AuditHasher
 from auth.config import AuthSettings
 from auth.errors import install_auth_error_handlers
@@ -474,3 +477,28 @@ def test_a_broken_analytics_client_does_not_raise() -> None:
     telemetry = SearchTelemetry()
     telemetry._client = Broken()
     telemetry.capture("search_performed", distinct_id="u1", properties={})
+
+
+def test_shutdown_gives_up_on_a_slow_upload(monkeypatch) -> None:
+    monkeypatch.setattr(search_telemetry_module, "SHUTDOWN_SECONDS", 0.2)
+    release = threading.Event()
+    closed: list[str] = []
+
+    class Stuck:
+        def shutdown(self) -> None:
+            release.wait(5)
+
+    class Quick:
+        def shutdown(self) -> None:
+            closed.append("logs")
+
+    telemetry = SearchTelemetry()
+    telemetry._client, telemetry._provider = Stuck(), Quick()
+
+    started = time.monotonic()
+    telemetry.shutdown()
+    elapsed = time.monotonic() - started
+    release.set()
+
+    assert elapsed < 2
+    assert closed == ["logs"]
