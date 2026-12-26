@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -8,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 
 from agents.skill_models import AgentSkill
+from auth.rate_limit import AUTH_RATE_LIMIT_POLICIES, RateLimitPolicy
 from db.rls import principal_transaction
 from findings.models import Finding
 from projects.models import Project
@@ -205,8 +207,26 @@ def test_skills_are_grouped_across_the_users_agents(
     assert _search(stranger, "find-skills")["skills"] == []
 
 
-def test_request_101_is_rate_limited(account_pair) -> None:
+def _use_search_limit(monkeypatch, *, refill_period_seconds: int) -> None:
+    """The real capacity of 100, refilled at a speed the test chooses."""
+
+    name = "resource.search.user"
+    monkeypatch.setitem(
+        AUTH_RATE_LIMIT_POLICIES,
+        name,
+        RateLimitPolicy(
+            name,
+            capacity=100,
+            refill_tokens=100,
+            refill_period_seconds=refill_period_seconds,
+        ),
+    )
+
+
+def test_request_101_is_rate_limited(account_pair, monkeypatch) -> None:
     owner, stranger = account_pair
+    # No token comes back while the test runs, however slow the machine.
+    _use_search_limit(monkeypatch, refill_period_seconds=10**8)
     statuses = [
         owner.request("GET", "/api/v1/search", params={"q": "trace"}).status_code
         for _ in range(100)
@@ -220,3 +240,7 @@ def test_request_101_is_rate_limited(account_pair) -> None:
     assert int(limited.headers["Retry-After"]) >= 1
     # The limit is per user.
     assert _search(stranger, "trace")
+    # At 100 tokens a second, a short wait is enough for the next one.
+    _use_search_limit(monkeypatch, refill_period_seconds=1)
+    time.sleep(0.05)
+    assert _search(owner, "trace")
