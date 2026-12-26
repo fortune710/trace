@@ -257,7 +257,17 @@ class SearchService:
 
 
 def _lowered(column: Any, label: str) -> Any:
-    return sa.func.lower(sa.func.coalesce(column, "")).label(label)
+    """The column as the search compares it: NFKC, like the query, and lowercase.
+
+    Text with no multi-byte character is already NFKC, so it skips the work.
+    """
+
+    value = sa.func.coalesce(column, "")
+    folded = sa.case(
+        (sa.func.octet_length(value) == sa.func.char_length(value), value),
+        else_=sa.func.normalize(value, sa.literal_column("NFKC")),
+    )
+    return sa.func.lower(folded).label(label)
 
 
 def _tiered(

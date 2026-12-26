@@ -165,6 +165,17 @@ def test_two_findings_of_one_review_stay_apart(
     }
 
 
+def test_stored_names_are_matched_in_their_normalised_form(
+    account_pair, local_project_factory
+) -> None:
+    owner, _ = account_pair
+    local_project_factory(owner, name="ＡＢ tools")
+
+    [found] = _search(owner, "ab")["projects"]
+
+    assert (found["name"], found["match"]) == ("ＡＢ tools", "prefix")
+
+
 def test_skills_are_grouped_across_the_users_agents(
     account_pair, agent_factory, integration_engine
 ) -> None:
