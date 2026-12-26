@@ -14,6 +14,10 @@ configuration changes.  This script adds what that does not give a deploy:
   files changed after its container started.  nginx copies ``https.conf`` into a
   temporary ``default.conf`` at startup, so ``nginx -s reload`` never picks up an
   edited file and its healthcheck reports the stale copy as unhealthy.
+* With ``--recreate-last SERVICE`` it restarts a service with long jobs after
+  everything else, and waits its full ``stop_grace_period`` for the job in hand.
+  Compose starts no replacement until every old container in the same command
+  has stopped, so restarting it with the API would take the API down meanwhile.
 * It verifies afterwards that every service is running the current image and
   carries the configured environment, and fails the deploy if one does not.
 
@@ -24,7 +28,8 @@ Usage (production, run from the repository root on the host)::
 
     python3 scripts/deploy/recreate-changed-services.py \\
         --env-file .env.production -f compose.production.yaml \\
-        --state-dir /var/lib/trace/deploy-state
+        --state-dir /var/lib/trace/deploy-state \\
+        --recreate-last review-execution-worker
 
 Use ``--dry-run`` to print the plan without changing anything.  The same script
 works for local development with ``--env-file .env -f compose.yaml``.
@@ -36,6 +41,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -285,6 +291,19 @@ def configured_environment(definition: dict[str, Any]) -> dict[str, str]:
     }
 
 
+def stop_grace_seconds(definition: dict[str, Any]) -> int | None:
+    """Seconds in ``stop_grace_period`` as Compose prints it (``15m0s``)."""
+
+    value = definition.get("stop_grace_period")
+    if not value:
+        return None
+    match = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)(?:\.\d+)?s)?", str(value))
+    if match is None:
+        raise DeployError(f"Cannot read stop_grace_period {value!r}.")
+    hours, minutes, seconds = (int(part or 0) for part in match.groups())
+    return hours * 3600 + minutes * 60 + seconds
+
+
 def build_services(services: dict[str, Any]) -> list[str]:
     return sorted(name for name, definition in services.items() if "build" in definition)
 
@@ -425,10 +444,20 @@ class Compose:
     def build(self) -> None:
         self._stream([*self._base, "build"])
 
-    def up(self, services: Sequence[str], *, force_recreate: bool, wait_timeout: int) -> None:
+    def up(
+        self,
+        services: Sequence[str],
+        *,
+        force_recreate: bool,
+        wait_timeout: int,
+        stop_timeout: int | None = None,
+    ) -> None:
         command = [*self._base, "up", "-d", "--wait", "--wait-timeout", str(wait_timeout)]
         if force_recreate:
             command += ["--no-deps", "--force-recreate"]
+        if stop_timeout is not None:
+            # Without this, Docker waits as long as the *old* container was told to.
+            command += ["--timeout", str(stop_timeout)]
         command += list(services)
         self._stream(command)
 
@@ -521,6 +550,7 @@ def deploy(
     skip_build: bool,
     wait_timeout: int,
     service_files: dict[str, list[str]] | None = None,
+    recreate_last: Sequence[str] = (),
     run: Runner = run_command,
     compose: Compose | None = None,
 ) -> int:
@@ -530,6 +560,9 @@ def deploy(
     services: dict[str, Any] = compose.config().get("services", {})
     if not services:
         raise DeployError("The Compose model has no services.")
+    for name in recreate_last:
+        if name not in services:
+            raise DeployError(f"--recreate-last names unknown service {name!r}.")
     log(f"Compose model is valid: {len(services)} services.")
 
     if not skip_build and not dry_run:
@@ -567,9 +600,16 @@ def deploy(
         log("Dry run: nothing was changed.")
         return 0
 
-    if plan.recreate:
-        log("Force-recreating: " + ", ".join(plan.recreate))
-        compose.up(plan.recreate, force_recreate=True, wait_timeout=wait_timeout)
+    first = [name for name in plan.recreate if name not in recreate_last]
+    if first:
+        log("Force-recreating: " + ", ".join(first))
+        compose.up(first, force_recreate=True, wait_timeout=wait_timeout)
+    for name in (name for name in plan.recreate if name in recreate_last):
+        seconds = stop_grace_seconds(services[name])
+        log(f"Force-recreating {name} last, after its current job (up to {seconds}s).")
+        compose.up(
+            [name], force_recreate=True, wait_timeout=wait_timeout, stop_timeout=seconds
+        )
 
     log("Bringing up the full stack.")
     compose.up([], force_recreate=False, wait_timeout=wait_timeout)
@@ -626,6 +666,16 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
             "files changed after its container started."
         ),
     )
+    parser.add_argument(
+        "--recreate-last",
+        action="append",
+        default=[],
+        metavar="SERVICE",
+        help=(
+            "Repeatable. A service with long jobs: restart it after everything "
+            "else, waiting its full stop_grace_period for the job in hand."
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--wait-timeout", type=int, default=300)
@@ -648,6 +698,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             skip_build=arguments.skip_build,
             wait_timeout=arguments.wait_timeout,
             service_files=parse_service_files(arguments.service_file),
+            recreate_last=arguments.recreate_last,
         )
     except DeployError as error:
         print(f"[deploy] ERROR: {error}", file=sys.stderr)

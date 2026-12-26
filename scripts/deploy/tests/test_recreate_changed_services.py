@@ -287,6 +287,7 @@ class FakeCompose:
         self.running = running
         self.heal_on_up = heal_on_up
         self.calls = []
+        self.stop_timeouts = {}
 
     def config(self):
         return {"services": self.services}
@@ -294,8 +295,10 @@ class FakeCompose:
     def build(self):
         self.calls.append(("build",))
 
-    def up(self, services, *, force_recreate, wait_timeout):
+    def up(self, services, *, force_recreate, wait_timeout, stop_timeout=None):
         self.calls.append(("up", tuple(services), force_recreate))
+        if stop_timeout is not None:
+            self.stop_timeouts[tuple(services)] = stop_timeout
         if self.heal_on_up and (force_recreate or not services):
             targets = services or list(self.running)
             for name in targets:
@@ -326,7 +329,9 @@ class DeployFlowTests(unittest.TestCase):
         (self.root / "backend/uv.lock").write_text("lock")
         self.addCleanup(self.directory.cleanup)
 
-    def run_deploy(self, compose, *, dry_run=False, service_files=None):
+    def run_deploy(
+        self, compose, *, dry_run=False, service_files=None, recreate_last=()
+    ):
         def fake_run(command):
             if command[:3] == ["docker", "image", "inspect"]:
                 return "sha256:new\n"
@@ -362,6 +367,7 @@ class DeployFlowTests(unittest.TestCase):
                 skip_build=False,
                 wait_timeout=10,
                 service_files=service_files,
+                recreate_last=recreate_last,
                 run=fake_run,
                 compose=compose,
             )
@@ -389,6 +395,38 @@ class DeployFlowTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn(("up", ("backend",), True), compose.calls)
         self.assertIn("backend: running a stale image", output)
+
+    def test_long_job_service_is_recreated_last_with_its_own_stop_window(self):
+        services = services_model()
+        services["worker"]["stop_grace_period"] = "15m0s"
+        compose = FakeCompose(services, {})
+        compose.running = self.healthy_running(compose)
+        for name in ("backend", "worker"):
+            compose.running[name] = {**compose.running[name], "image": "sha256:old"}
+
+        code, output = self.run_deploy(compose, recreate_last=["worker"])
+
+        self.assertEqual(code, 0, output)
+        self.assertEqual(
+            [call for call in compose.calls if call[0] == "up"],
+            [("up", ("backend",), True), ("up", ("worker",), True), ("up", (), False)],
+        )
+        self.assertEqual(compose.stop_timeouts, {("worker",): 900})
+
+    def test_unknown_recreate_last_service_is_rejected_before_anything_runs(self):
+        compose = FakeCompose(services_model(), {})
+
+        with self.assertRaisesRegex(recreate.DeployError, "unknown service 'nope'"):
+            self.run_deploy(compose, recreate_last=["nope"])
+
+        self.assertEqual(compose.calls, [])
+
+    def test_stop_grace_period_is_read_as_compose_prints_it(self):
+        read = recreate.stop_grace_seconds
+        self.assertEqual(read({"stop_grace_period": "15m0s"}), 900)
+        self.assertEqual(read({"stop_grace_period": "1h0m5s"}), 3605)
+        self.assertEqual(read({"stop_grace_period": "30s"}), 30)
+        self.assertIsNone(read({}))
 
     def test_verification_failure_fails_the_deploy_and_keeps_old_state(self):
         compose = FakeCompose(services_model(), {}, heal_on_up=False)

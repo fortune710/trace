@@ -61,6 +61,9 @@ services:
       - /var/cache/nginx:rw,noexec,nosuid,size=16m
       - /var/run:rw,noexec,nosuid,size=1m
     pids_limit: 64
+    # NGINX finishes open requests when told to stop (SIGQUIT); Docker's default
+    # of 10 seconds would cut the longer ones off.
+    stop_grace_period: 30s
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "test -s /etc/letsencrypt/live/traceapi.fortunealebiosu.dev/fullchain.pem && cmp -s /etc/nginx/conf.d/default.conf /etc/nginx/trace/https.conf && nginx -t"]
@@ -146,7 +149,9 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
     pids_limit: 128
-    stop_grace_period: 30s
+    # Longer than the API's drain (DRAIN_SECONDS in backend/serve.py) plus its
+    # shutdown work, so open requests finish before the container is stopped.
+    stop_grace_period: 75s
     restart: unless-stopped
     healthcheck:
       test:
@@ -397,7 +402,8 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=32m
     pids_limit: 128
-    stop_grace_period: 30s
+    # A review cut off mid-run stays 'running' for good, so give it time to end.
+    stop_grace_period: 15m
     restart: unless-stopped
 
   remediation-pull-request-worker:

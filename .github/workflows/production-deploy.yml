@@ -205,7 +205,10 @@ jobs:
       - name: Deploy on the VPS
         run: |
           set -euo pipefail
+          # Waiting for a running review can be silent for minutes; keep-alives
+          # stop the connection from being dropped as idle.
           ssh \
+            -o ServerAliveInterval=30 \
             -i "$RUNNER_TEMP/trace-ssh/id_ed25519" \
             -o BatchMode=yes \
             -o IdentitiesOnly=yes \
@@ -249,6 +252,7 @@ jobs:
               --env-file .env.production \
               -f compose.production.yaml \
               --service-file nginx=config/nginx \
+              --recreate-last review-execution-worker \
               --state-dir /var/lib/trace/deploy-state
             docker compose --env-file .env.production -f compose.production.yaml exec -T nginx nginx -t
             docker compose --env-file .env.production -f compose.production.yaml exec -T nginx nginx -s reload
