@@ -20,7 +20,7 @@ def test_agent_skills_migration_extends_the_single_head() -> None:
     config.set_main_option("script_location", str(BACKEND / "alembic"))
     script = ScriptDirectory.from_config(config)
 
-    assert script.get_heads() == ["20261126_0057"]
+    assert script.get_heads() == ["20261225_0058"]
     assert script.get_revision("20261126_0057").down_revision == "20261101_0056"
 
 
