@@ -26,6 +26,7 @@ from projects.routes import build_router as build_projects_router
 from remediations.routes import build_router as build_remediations_router
 from resources.router import build_resource_router, select_routes
 from reviews.routes import build_router as build_reviews_router
+from search.routes import build_router as build_search_router
 
 # Exported for introspection and for callers that only need the public prefix.
 # Runtime dependencies are installed by ``build_router`` below.
@@ -63,6 +64,7 @@ def build_router(
         (build_artifacts_router(resource_router), ["artifacts"]),
         (build_credentials_router(resource_router), ["credentials"]),
         (build_repositories_router(settings), ["repositories"]),
+        (build_search_router(settings, audit_hasher), ["search"]),
     ]
     for feature_router, tags in router_tags:
         version_router.include_router(feature_router, tags=tags)

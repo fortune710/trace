@@ -31,6 +31,8 @@ from db.session import (
     get_redis_client,
 )
 from notifications.stream import broker as notification_broker
+from search.logging import configure_search_logging
+from search.telemetry import telemetry as search_telemetry
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +92,7 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         auth_settings.validate_for_authentication()
+        search_telemetry.start(auth_settings.environment)
         vault_renewal_task: asyncio.Task[None] | None = None
         if auth_settings.credential_encryption_provider == "vault":
             vault_client = _vault_client(auth_settings)
@@ -104,6 +107,7 @@ def create_app(
             yield
         finally:
             await notification_broker.stop()
+            await asyncio.to_thread(search_telemetry.shutdown)
             if vault_renewal_task is not None:
                 vault_renewal_task.cancel()
                 with suppress(asyncio.CancelledError):
@@ -115,6 +119,7 @@ def create_app(
             get_audit_recorder.cache_clear()
             close_cached_engines()
 
+    configure_search_logging()
     application = FastAPI(title="Trace API", lifespan=lifespan)
     principal_service: AuthService | None = None
     principal_jwt_service = None
