@@ -124,7 +124,7 @@ function AccountMenu() {
   )
 }
 
-export function AppSidebar() {
+export function AppSidebar({ onSearch }: { onSearch: () => void }) {
   const location = useLocation()
   const isSettings =
     location.pathname === "/settings" ||
@@ -155,6 +155,8 @@ export function AppSidebar() {
               variant="ghost"
               size="icon-sm"
               aria-label="Search"
+              aria-keyshortcuts="Meta+K Control+K"
+              onClick={onSearch}
               className="text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground"
             >
               <HugeiconsIcon icon={Search01Icon} size={17} strokeWidth={2} />

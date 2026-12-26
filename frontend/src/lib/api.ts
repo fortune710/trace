@@ -498,6 +498,36 @@ export type NotificationPage = {
   unread_count: number
 }
 
+export type SearchMatch = "exact" | "prefix" | "substring" | "typo"
+
+export type SearchResults = {
+  projects: Array<{ id: string; name: string; match: SearchMatch }>
+  agents: Array<{
+    id: string
+    name: string
+    review_category: ReviewCategory
+    match: SearchMatch
+  }>
+  findings: Array<{
+    id: string
+    review_id: string
+    project_id: string
+    project_name: string
+    title: string
+    severity: FindingSeverity
+    status: FindingStatus
+    source_location: string | null
+    match: SearchMatch
+  }>
+  skills: Array<{
+    skill_id: string
+    name: string
+    source: string
+    agents: Array<{ id: string; name: string }>
+    match: SearchMatch
+  }>
+}
+
 export class ApiError extends Error {
   readonly code: string
   readonly requestId?: string
@@ -889,6 +919,11 @@ export const reviewsApi = {
     }),
   get: (reviewId: string) =>
     request<Review>(`/api/v1/reviews/${encodeURIComponent(reviewId)}`),
+}
+
+export const searchApi = {
+  search: (query: string) =>
+    request<SearchResults>(`/api/v1/search?${pageQuery({ q: query })}`),
 }
 
 export const findingsApi = {

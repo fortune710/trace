@@ -9,6 +9,7 @@ import {
   projectsApi,
   remediationsApi,
   repositoriesApi,
+  searchApi,
 } from "@/lib/api"
 import { runtimeConfig } from "@/lib/runtime-config"
 import { assertPathFree } from "@/test/path-redaction"
@@ -44,6 +45,31 @@ describe("repositoriesApi", () => {
       "http://localhost:8000/api/v1/repositories/12345/branches?source=github&page=1&page_size=5",
       expect.objectContaining({ credentials: "include" }),
     )
+  })
+})
+
+describe("searchApi", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("sends the search text as a query parameter without an abort signal", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({ projects: [], agents: [], findings: [], skills: [] }),
+        { status: 200 },
+      ),
+    )
+    vi.stubGlobal("fetch", fetchMock)
+
+    await searchApi.search("auth & tokens")
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://localhost:8000/api/v1/search?q=auth+%26+tokens",
+      expect.objectContaining({ credentials: "include" }),
+    )
+    // The desktop bridge rejects a signal.
+    expect(fetchMock.mock.calls[0]?.[1]).not.toHaveProperty("signal")
   })
 })
 

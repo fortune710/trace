@@ -1,16 +1,43 @@
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 
 import { AppSidebar } from "@/components/navigation/app-sidebar"
+import { GlobalSearchDialog } from "@/components/search/global-search-dialog"
 import {
   SidebarInset,
   SidebarProvider,
   SidebarTrigger,
+  useSidebar,
 } from "@/components/ui/sidebar"
+import { useShortcut } from "@/hooks/use-shortcut"
+import { trackEvent } from "@/lib/analytics"
 
-export function AppShell({ children }: { children: ReactNode }) {
+// Inside the provider so that opening search can close the mobile sidebar. The
+// dialog lives here, not in the sidebar, which unmounts when it closes.
+function ShellContent({ children }: { children: ReactNode }) {
+  const { setOpenMobile } = useSidebar()
+  const [isSearchOpen, setIsSearchOpen] = useState(false)
+
+  function openSearch(source: "sidebar" | "shortcut") {
+    trackEvent("search_opened", { source })
+    setOpenMobile(false)
+    setIsSearchOpen(true)
+  }
+
+  useShortcut({
+    key: "k",
+    onTrigger: () => {
+      if (isSearchOpen) {
+        setIsSearchOpen(false)
+        // Never stack search on top of another dialog.
+      } else if (!document.querySelector('[data-slot="dialog-content"]')) {
+        openSearch("shortcut")
+      }
+    },
+  })
+
   return (
-    <SidebarProvider>
-      <AppSidebar />
+    <>
+      <AppSidebar onSearch={() => openSearch("sidebar")} />
       <SidebarInset>
         <header className="flex h-14 items-center border-b border-border px-4 md:hidden">
           <SidebarTrigger />
@@ -18,6 +45,18 @@ export function AppShell({ children }: { children: ReactNode }) {
         </header>
         <main className="min-h-svh bg-background">{children}</main>
       </SidebarInset>
+      <GlobalSearchDialog
+        open={isSearchOpen}
+        onOpenChange={setIsSearchOpen}
+      />
+    </>
+  )
+}
+
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <SidebarProvider>
+      <ShellContent>{children}</ShellContent>
     </SidebarProvider>
   )
 }
