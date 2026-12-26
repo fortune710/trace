@@ -61,7 +61,7 @@ markers = [
 per-file-ignores = { "db/models.py" = ["RUF012"] }
 
 [tool.mypy]
-files = ["auth", "db", "main.py", "search", "workers"]
+files = ["auth", "db", "main.py", "search", "serve.py", "workers"]
 check_untyped_defs = true
 warn_unused_ignores = true
 

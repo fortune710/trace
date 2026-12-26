@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -24,6 +23,7 @@ from remediations.models import (
 from remediations.queueing import RemediationPullRequestMessageV1
 from reviews.dispatch import _open_connection, _persistent_properties
 from reviews.models import Review, ReviewStatus
+from workers.shutdown import sleep_unless_stopped
 
 try:
     from pika.exceptions import AMQPConnectionError, AMQPError
@@ -422,7 +422,12 @@ class RemediationPullRequestOutboxWorker:
             fields={"remediation_id": str(claim.remediation_id), **fields},
         )
 
-    def run_forever(self, *, poll_seconds: float = 1.0) -> None:
-        while True:
+    def run_forever(
+        self,
+        *,
+        poll_seconds: float = 1.0,
+        should_stop: Callable[[], bool] = lambda: False,
+    ) -> None:
+        while not should_stop():
             if not self.run_once():
-                time.sleep(poll_seconds)
+                sleep_unless_stopped(poll_seconds, should_stop)

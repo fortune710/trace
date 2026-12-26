@@ -23,6 +23,11 @@ from notifications.schemas import (
 from notifications.service import NotificationService
 from notifications.stream import broker
 
+# How long a browser waits before reconnecting after the server ends its stream
+# to restart. An error response, such as the proxy's while the API is down, stops
+# an EventSource for good.
+RECONNECT_AFTER_MS = 20_000
+
 
 def format_notification_event(item: dict[str, object]) -> str:
     """Return one compact SSE event for an already validated response DTO."""
@@ -114,6 +119,9 @@ def build_router(settings: AuthSettings) -> APIRouter:
                     except TimeoutError:
                         yield ": keepalive\n\n"
                         continue
+                    if notification_id is None:
+                        yield f"retry: {RECONNECT_AFTER_MS}\n\n"
+                        return
                     item = await asyncio.to_thread(
                         service().get,
                         owner_id=principal.user_id,
