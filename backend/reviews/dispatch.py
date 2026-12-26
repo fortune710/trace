@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -17,6 +16,7 @@ from audit.emit import enqueue_audit
 from audit.outbox import AuditRecorder
 from reviews.models import Review, ReviewDispatchJob, ReviewDispatchStatus, ReviewStatus
 from reviews.queueing import ReviewDispatchMessageV1
+from workers.shutdown import sleep_unless_stopped
 
 try:  # Keep contract tests importable when optional runtime dependencies are absent.
     import pika
@@ -373,4 +373,4 @@ class ReviewDispatchWorker:
     ) -> None:
         while not should_stop():
             if not self.run_once():
-                time.sleep(poll_seconds)
+                sleep_unless_stopped(poll_seconds, should_stop)

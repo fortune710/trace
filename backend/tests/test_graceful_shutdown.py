@@ -127,3 +127,26 @@ def test_polling_worker_finishes_its_job_before_stopping(worker_class: type) -> 
             signal.signal(number, handler)
 
     assert finished == ["job"]
+
+
+@pytest.mark.parametrize(
+    "worker_class", [ReviewDispatchWorker, RemediationPullRequestOutboxWorker]
+)
+def test_idle_worker_does_not_wait_out_a_long_poll_to_stop(worker_class: type) -> None:
+    previous = {
+        number: signal.getsignal(number) for number in (signal.SIGTERM, signal.SIGINT)
+    }
+    worker = worker_class.__new__(worker_class)
+    worker.run_once = lambda: False
+    stop = threading.Timer(0.2, os.kill, (os.getpid(), signal.SIGTERM))
+    try:
+        should_stop = catch_stop_signals()
+        stop.start()
+        started = time.monotonic()
+        worker.run_forever(poll_seconds=5, should_stop=should_stop)
+    finally:
+        stop.cancel()
+        for number, handler in previous.items():
+            signal.signal(number, handler)
+
+    assert time.monotonic() - started < 2
