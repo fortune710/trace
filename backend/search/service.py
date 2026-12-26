@@ -170,7 +170,9 @@ class SearchService:
             ),
             request,
         )
-        # Each review stores its own copy of an issue: keep the newest one.
+        # Each review stores its own copy of an issue: keep the copies from the
+        # newest review only. One review can hold the same title at two lines of a
+        # file, and those are two findings.
         issue = (
             matched.c.project_id,
             sa.func.lower(matched.c.title),
@@ -180,11 +182,22 @@ class SearchService:
         )
         # The lowercased copies are dropped before sorting: the explanation alone
         # is large enough to push the sort to disk.
-        newest = (
-            sa.select(*(matched.c[name] for name in _FINDING_COLUMNS))
+        copies = (
+            sa.select(
+                *(matched.c[name] for name in _FINDING_COLUMNS),
+                sa.func.first_value(matched.c.review_id)
+                .over(
+                    partition_by=issue,
+                    order_by=(matched.c.created_at.desc(), matched.c.id.desc()),
+                )
+                .label("newest_review_id"),
+            )
             .where(matched.c.tier < NO_MATCH)
-            .distinct(*issue)
-            .order_by(*issue, matched.c.created_at.desc(), matched.c.id.desc())
+            .subquery()
+        )
+        newest = (
+            sa.select(*(copies.c[name] for name in _FINDING_COLUMNS))
+            .where(copies.c.review_id == copies.c.newest_review_id)
             .subquery()
         )
         rows = connection.execute(_ranked(newest, request.limit)).mappings()

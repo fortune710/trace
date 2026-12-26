@@ -119,6 +119,52 @@ def test_findings_collapse_repeats_and_hide_archived_projects(
     assert _search(owner, "injection")["findings"] == []
 
 
+def test_two_findings_of_one_review_stay_apart(
+    account_pair,
+    local_project_factory,
+    agent_factory,
+    artifact_graph_factory,
+    integration_engine,
+) -> None:
+    owner, _ = account_pair
+    project = local_project_factory(owner)
+    agent = agent_factory(owner)
+    older, newer = (
+        artifact_graph_factory(owner, UUID(project["id"]), UUID(agent["id"]))
+        for _ in range(2)
+    )
+    for graph in (older, newer):
+        _update_finding(
+            integration_engine,
+            owner,
+            graph["finding_id"],
+            title="Missing timeout",
+            source_location="src/client.py:10",
+        )
+    with principal_transaction(integration_engine, owner.user_id) as connection:
+        second_id = connection.execute(
+            sa.insert(Finding)
+            .values(
+                owner_id=owner.user_id,
+                review_id=newer["review_id"],
+                agent_id=UUID(agent["id"]),
+                category="security",
+                severity="high",
+                title="Missing timeout",
+                explanation="The second call has none either.",
+                source_location="src/client.py:90",
+            )
+            .returning(Finding.id)
+        ).scalar_one()
+
+    found = _search(owner, "missing timeout")["findings"]
+
+    assert {item["id"] for item in found} == {
+        str(newer["finding_id"]),
+        str(second_id),
+    }
+
+
 def test_skills_are_grouped_across_the_users_agents(
     account_pair, agent_factory, integration_engine
 ) -> None:
