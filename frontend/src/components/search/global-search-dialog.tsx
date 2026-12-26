@@ -2,6 +2,7 @@ import { useMemo, useState } from "react"
 import { Autocomplete } from "@base-ui/react/autocomplete"
 import { Cancel01Icon, Search01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { cn } from "cn"
 import { useNavigate } from "react-router-dom"
 
 import { SlidingHighlight } from "@/components/agents/sliding-highlight"
@@ -116,6 +117,10 @@ function SearchPalette({
     [results],
   )
   const query = state.status === "success" ? state.query : ""
+  // Text sits 6px lower in a two-line row than a group label does, and 12px
+  // lower in a one-line row. The space above the list makes up the difference.
+  const lastItem = groups.at(-1)?.items.at(-1)
+  const topPadding = !lastItem ? "pt-2" : lastItem.meta ? "pt-1.5" : "pt-3"
 
   return (
     <Autocomplete.Root
@@ -168,42 +173,46 @@ function SearchPalette({
         </DialogClose>
       </div>
 
-      <div className="max-h-[min(22rem,55vh)] overflow-y-auto px-1 py-2">
-        <SearchStatus state={state} />
-        {state.status === "success" && groups.length === 0 ? (
-          <Message>No results for that search.</Message>
-        ) : null}
-        {groups.length > 0 ? (
-          // Keyed so that a new set of results starts without a highlight.
-          <SlidingHighlight
-            key={query}
-            activeKey={activeKey}
-          >
-            {/* The names are private: masked in replays, unseen by autocapture. */}
-            <Autocomplete.List className="ph-mask ph-sensitive">
-              {(group: SearchGroup) => (
-                <Autocomplete.Group
-                  key={group.value}
-                  items={group.items}
-                >
-                  <Autocomplete.GroupLabel className="pt-2 pr-3 pb-1 pl-3.75 text-xs text-muted-foreground">
-                    {group.value}
-                  </Autocomplete.GroupLabel>
-                  <Autocomplete.Collection>
-                    {(item: SearchItem) => (
-                      <SearchResultRow
-                        key={item.key}
-                        item={item}
-                        query={query}
-                        onSelect={onSelect}
-                      />
-                    )}
-                  </Autocomplete.Collection>
-                </Autocomplete.Group>
-              )}
-            </Autocomplete.List>
-          </SlidingHighlight>
-        ) : null}
+      {/* Padded outside the scrolling area, so that a long list is cut off short
+          of the dialog's edge instead of running into it. */}
+      <div className={cn("px-1 pb-2", topPadding)}>
+        <div className="max-h-[min(28rem,60vh)] overflow-y-auto">
+          <SearchStatus state={state} />
+          {state.status === "success" && groups.length === 0 ? (
+            <Message>No results for that search.</Message>
+          ) : null}
+          {groups.length > 0 ? (
+            // Keyed so that a new set of results starts without a highlight.
+            <SlidingHighlight
+              key={query}
+              activeKey={activeKey}
+            >
+              {/* The names are private: masked in replays, unseen by autocapture. */}
+              <Autocomplete.List className="ph-mask ph-sensitive">
+                {(group: SearchGroup) => (
+                  <Autocomplete.Group
+                    key={group.value}
+                    items={group.items}
+                  >
+                    <Autocomplete.GroupLabel className="pt-2 pr-3 pb-1 pl-3.75 text-xs text-muted-foreground">
+                      {group.value}
+                    </Autocomplete.GroupLabel>
+                    <Autocomplete.Collection>
+                      {(item: SearchItem) => (
+                        <SearchResultRow
+                          key={item.key}
+                          item={item}
+                          query={query}
+                          onSelect={onSelect}
+                        />
+                      )}
+                    </Autocomplete.Collection>
+                  </Autocomplete.Group>
+                )}
+              </Autocomplete.List>
+            </SlidingHighlight>
+          ) : null}
+        </div>
       </div>
     </Autocomplete.Root>
   )

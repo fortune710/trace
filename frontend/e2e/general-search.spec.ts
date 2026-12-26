@@ -208,6 +208,13 @@ test("a long list scrolls to keep the highlighted result in view", async ({
 
   await expectHighlightOn(dialog, options.last())
   await expect(options.last()).toBeInViewport()
+
+  // And round again to the top, with the first group's label back in view.
+  await page.keyboard.press("ArrowDown")
+  await expectHighlightOn(dialog, options.first())
+  await expect(dialog.getByText("Projects", { exact: true })).toBeInViewport({
+    ratio: 1,
+  })
 })
 
 for (const [name, url] of [
@@ -267,6 +274,56 @@ test("empty types are left out, and failures say what happened", async ({
     dialog.getByText("Too many searches. Try again in a few minutes."),
   ).toBeVisible()
 })
+
+/** Space above the first line of text in the list, and below the last one. */
+async function textGaps(dialog: Locator) {
+  return dialog.evaluate((popup) => {
+    // Measured inside the dialog's own border, and unaffected by its animation.
+    const list = popup.querySelector('[role="listbox"]')!
+    const header = popup.querySelector("input")!.parentElement!
+    const walker = document.createTreeWalker(list, NodeFilter.SHOW_TEXT)
+    const lines: DOMRect[] = []
+    while (walker.nextNode()) {
+      const range = document.createRange()
+      range.selectNodeContents(walker.currentNode)
+      lines.push(range.getBoundingClientRect())
+    }
+    const bottom = popup.getBoundingClientRect().bottom - popup.clientTop
+    return {
+      above: Math.min(...lines.map((line) => line.top)) -
+        header.getBoundingClientRect().bottom,
+      below: bottom - Math.max(...lines.map((line) => line.bottom)),
+    }
+  })
+}
+
+for (const [name, json] of [
+  [
+    "results that end in a two-line row",
+    {
+      ...results,
+      findings: [
+        results.findings[0],
+        { ...results.findings[0], id: "finding-2" },
+      ],
+    },
+  ],
+  ["only one-line rows", { ...results, agents: [], findings: [], skills: [] }],
+] as const) {
+  test(`the list has even space above and below ${name}`, async ({ page }) => {
+    await mockApi(page, () => ({ json }))
+    await page.goto("/projects")
+    const dialog = await openSearch(page, "auth")
+    await expect(dialog.getByRole("option").first()).toBeVisible()
+
+    await expect
+      .poll(async () => {
+        const { above, below } = await textGaps(dialog)
+        return Math.abs(above - below)
+      })
+      .toBeLessThanOrEqual(1)
+  })
+}
 
 test("search opens from the mobile sidebar", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })

@@ -31,7 +31,7 @@ export function SearchResultRow({
       value={item}
       data-highlight-key={item.key}
       onClick={() => onSelect(item)}
-      className="relative flex min-h-11 w-full items-center gap-3.5 rounded-md pr-3 pl-3.75 text-left text-sm outline-none select-none"
+      className="relative flex min-h-11 w-full items-center gap-3.5 rounded-md pr-3 pl-3.75 text-left text-sm outline-none select-none scroll-mt-7"
     >
       <span className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
         <HugeiconsIcon
