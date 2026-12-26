@@ -428,6 +428,16 @@ class DeployFlowTests(unittest.TestCase):
         self.assertEqual(read({"stop_grace_period": "30s"}), 30)
         self.assertIsNone(read({}))
 
+    def test_fractional_stop_grace_periods_are_rounded_up(self):
+        read = recreate.stop_grace_seconds
+        self.assertEqual(read({"stop_grace_period": "1.5s"}), 2)
+        self.assertEqual(read({"stop_grace_period": "1m30.2s"}), 91)
+        self.assertEqual(read({"stop_grace_period": "500ms"}), 1)
+        self.assertEqual(read({"stop_grace_period": "1.5ms"}), 1)
+        self.assertEqual(read({"stop_grace_period": "250\u00b5s"}), 1)
+        with self.assertRaises(recreate.DeployError):
+            read({"stop_grace_period": "soon"})
+
     def test_verification_failure_fails_the_deploy_and_keeps_old_state(self):
         compose = FakeCompose(services_model(), {}, heal_on_up=False)
         compose.running = self.healthy_running(compose)

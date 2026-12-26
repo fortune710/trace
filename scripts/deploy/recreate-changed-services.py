@@ -40,6 +40,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -49,6 +50,7 @@ import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -291,17 +293,36 @@ def configured_environment(definition: dict[str, Any]) -> dict[str, str]:
     }
 
 
+# Longer unit names first, so that "ms" is not read as "m".
+DURATION_PART = r"(\d+(?:\.\d+)?)(h|ms|m|s|us|\u00b5s|ns)"
+DURATION_UNIT_SECONDS = {
+    "h": Decimal(3600),
+    "m": Decimal(60),
+    "s": Decimal(1),
+    "ms": Decimal("1e-3"),
+    "us": Decimal("1e-6"),
+    "\u00b5s": Decimal("1e-6"),
+    "ns": Decimal("1e-9"),
+}
+
+
 def stop_grace_seconds(definition: dict[str, Any]) -> int | None:
-    """Seconds in ``stop_grace_period`` as Compose prints it (``15m0s``)."""
+    """Whole seconds, rounded up, in ``stop_grace_period`` as Compose prints it.
+
+    Compose prints Go durations, such as ``15m0s``, ``1.5s`` or ``500ms``.
+    """
 
     value = definition.get("stop_grace_period")
     if not value:
         return None
-    match = re.fullmatch(r"(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)(?:\.\d+)?s)?", str(value))
-    if match is None:
+    text = str(value)
+    if re.fullmatch(f"(?:{DURATION_PART})+", text) is None:
         raise DeployError(f"Cannot read stop_grace_period {value!r}.")
-    hours, minutes, seconds = (int(part or 0) for part in match.groups())
-    return hours * 3600 + minutes * 60 + seconds
+    total = sum(
+        Decimal(number) * DURATION_UNIT_SECONDS[unit]
+        for number, unit in re.findall(DURATION_PART, text)
+    )
+    return math.ceil(total)
 
 
 def build_services(services: dict[str, Any]) -> list[str]:
