@@ -85,6 +85,10 @@ function wrapperFor(queryClient: QueryClient) {
 
 const never = () => new Promise<never>(() => undefined)
 
+function fetched(queryClient: QueryClient, queryKey: QueryKey, data: unknown) {
+  return queryClient.fetchQuery({ queryKey, queryFn: async () => data })
+}
+
 const page = { items: [{ id: "item-a" }], next_offset: null }
 
 const screens: Array<{
@@ -454,6 +458,32 @@ describe("starting up", () => {
   })
 })
 
+describe("a load that outlasts the start", () => {
+  it("tells its readers when it finds an account, and when it is done", async () => {
+    const { cache } = setUp(fakeQueryCacheStore("account-a"))
+    const seen: Array<[string | undefined, boolean]> = []
+    cache.subscribe(() =>
+      seen.push([cache.rememberedAccountId(), cache.isLoading()]),
+    )
+
+    const loading = cache.load()
+    expect(cache.isLoading()).toBe(true)
+    await loading
+
+    expect(seen.at(-1)).toEqual(["account-a", false])
+  })
+
+  it("is done loading when the store fails", async () => {
+    const store = fakeQueryCacheStore("account-a")
+    store.account.mockRejectedValue(new Error("unreadable"))
+    const { cache } = setUp(store)
+
+    await cache.load().catch(() => undefined)
+
+    expect(cache.isLoading()).toBe(false)
+  })
+})
+
 describe("saving what was fetched", () => {
   const key = ["reviews", "review-a"]
   const hash = hashKey(key)
@@ -483,16 +513,25 @@ describe("saving what was fetched", () => {
     ])
   })
 
-  it("saves an optimistic update and its rollback", async () => {
+  it("saves what the server answered, not what was written by hand", async () => {
     const { queryClient, store } = await signedIn()
+    await fetched(queryClient, key, { status: "answered" })
 
     queryClient.setQueryData(key, { status: "optimistic" })
     await writes()
-    expect(store.rows("account-a")[0].data).toEqual({ status: "optimistic" })
 
-    queryClient.setQueryData(key, { status: "original" })
+    expect(store.rows("account-a")[0].data).toEqual({ status: "answered" })
+  })
+
+  it("does not save a rollback that lands after another account signed in", async () => {
+    const { queryClient, store } = await signedIn()
+    signIn(queryClient, "account-b")
+
+    // The last account's change failed late and put its snapshot back.
+    queryClient.setQueryData(key, { owner: "account-a" })
     await writes()
-    expect(store.rows("account-a")[0].data).toEqual({ status: "original" })
+
+    expect(store.rows("account-b")).toEqual([])
   })
 
   it("saves nothing before an account is confirmed", async () => {
@@ -500,7 +539,7 @@ describe("saving what was fetched", () => {
     const { queryClient, store, cache } = setUp()
     cache.start()
 
-    queryClient.setQueryData(key, { id: "review-a" })
+    await fetched(queryClient, key, { id: "review-a" })
     await writes()
 
     expect(store.write).not.toHaveBeenCalled()
@@ -509,7 +548,7 @@ describe("saving what was fetched", () => {
   it("saves nothing that is not on the list", async () => {
     const { queryClient, store } = await signedIn()
 
-    queryClient.setQueryData(["search", "payroll"], { results: [] })
+    await fetched(queryClient, ["search", "payroll"], { results: [] })
     await writes()
 
     expect(store.write).not.toHaveBeenCalled()
@@ -519,7 +558,7 @@ describe("saving what was fetched", () => {
     const { queryClient, store } = await signedIn()
 
     for (const progress of [1, 2, 3]) {
-      queryClient.setQueryData(key, { progress })
+      await fetched(queryClient, key, { progress })
       await vi.advanceTimersByTimeAsync(100)
     }
     await writes()
@@ -530,7 +569,7 @@ describe("saving what was fetched", () => {
 
   it("keeps the saved row when memory lets the query go", async () => {
     const { queryClient, store } = await signedIn()
-    queryClient.setQueryData(key, { id: "review-a" })
+    await fetched(queryClient, key, { id: "review-a" })
     await writes()
 
     queryClient.removeQueries({ queryKey: key })
@@ -570,7 +609,7 @@ describe("removing data", () => {
     const context = setUp()
     context.cache.start()
     signIn(context.queryClient, "account-a")
-    context.queryClient.setQueryData(key, data)
+    await fetched(context.queryClient, key, data)
     await writes()
     return context
   }
@@ -620,15 +659,26 @@ describe("removing data", () => {
     expect(cache.hasSyncedProjects("account-a")).toBe(false)
   })
 
+  it("reports a wipe that failed, and does it again when asked", async () => {
+    const { store, cache } = await saved()
+    store.wipe.mockRejectedValueOnce(new Error("database is locked"))
+
+    await expect(cache.signOut()).rejects.toThrow("database is locked")
+    await cache.signOut()
+
+    expect(store.wipe).toHaveBeenCalledTimes(2)
+    expect(store.rows("account-a")).toEqual([])
+  })
+
   it("writes nothing after sign-out, not even what was waiting", async () => {
     vi.useFakeTimers()
     const { queryClient, store, cache } = setUp()
     cache.start()
     signIn(queryClient, "account-a")
-    queryClient.setQueryData(key, data)
+    await fetched(queryClient, key, data)
 
     await cache.signOut()
-    queryClient.setQueryData(key, { id: "late" })
+    await fetched(queryClient, key, { id: "late" })
     await writes()
 
     expect(store.write).not.toHaveBeenCalled()

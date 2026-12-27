@@ -34,5 +34,10 @@ function SignedInPreload() {
 }
 
 export function DesktopPreload() {
-  return useRuntimeEnvironment().isTauri ? <SignedInPreload /> : null
+  const { isTauri } = useRuntimeEnvironment()
+  if (!isTauri) {
+    return null
+  }
+
+  return <SignedInPreload />
 }

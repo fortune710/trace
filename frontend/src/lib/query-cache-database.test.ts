@@ -115,6 +115,20 @@ describe("QueryCacheDatabase", () => {
     expect(values).toEqual(["account-a", CACHE_MAX_ROWS])
   })
 
+  it("measures an entry in bytes, not characters", async () => {
+    const { database, execute } = fakeDatabase()
+
+    // Under a million characters, but three bytes each.
+    await database.write(
+      "account-a",
+      { ...entry, data: { body: "\u754c".repeat(400_000) } },
+      "1.0.0",
+    )
+
+    expect(statements(execute)).toHaveLength(1)
+    expect(statements(execute)[0][0]).toContain("DELETE")
+  })
+
   it("does not keep an entry that is too large, or an older copy of it", async () => {
     const { database, execute } = fakeDatabase()
 

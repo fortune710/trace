@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest"
 
-import { advanceCacheEpoch } from "@/lib/cache-epoch"
+import { advanceCacheEpoch, queueCacheWrite } from "@/lib/cache-epoch"
 
 import type { Project } from "@/lib/api"
 import { DesktopApiProjectSynchronizer } from "@/lib/desktop-project-sync"
@@ -103,6 +103,8 @@ describe("DesktopApiProjectSynchronizer", () => {
   })
 })
 
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
 describe("DesktopApiProjectSynchronizer and a wipe", () => {
   const onePage = { items: [apiProject("one")], next_offset: null }
 
@@ -124,12 +126,47 @@ describe("DesktopApiProjectSynchronizer and a wipe", () => {
     expect(result.projects).toEqual([])
   })
 
-  it("takes back what it wrote when a wipe overtook the write", async () => {
+  it("skips a write that a wipe was queued ahead of", async () => {
     const store = storeWith([])
-    store.replaceApiCache.mockImplementationOnce(async () => advanceCacheEpoch())
+    let finish!: () => void
+    const wipe = queueCacheWrite(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    )
+    const sync = new DesktopApiProjectSynchronizer(store, async () => onePage).sync(
+      "account-a",
+    )
+    await settle()
 
-    await new DesktopApiProjectSynchronizer(store, async () => onePage).sync("account-a")
+    advanceCacheEpoch()
+    finish()
+    await wipe
 
-    expect(store.replaceApiCache).toHaveBeenLastCalledWith("account-a", [], expect.any(String))
+    await expect(sync).resolves.toMatchObject({ status: "unavailable" })
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+  })
+
+  it("lets a write under way finish before a wipe that follows", async () => {
+    const store = storeWith([])
+    const order: string[] = []
+    let finish!: () => void
+    store.replaceApiCache.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finish = resolve))
+      order.push("write")
+    })
+    const sync = new DesktopApiProjectSynchronizer(store, async () => onePage).sync(
+      "account-a",
+    )
+    await settle()
+
+    advanceCacheEpoch()
+    const wipe = queueCacheWrite(async () => {
+      order.push("wipe")
+    })
+    await settle()
+    expect(order).toEqual([])
+    finish()
+    await Promise.all([sync, wipe])
+
+    expect(order).toEqual(["write", "wipe"])
   })
 })

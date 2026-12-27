@@ -117,6 +117,7 @@ export function startDesktopTestApi(): DesktopTestApi {
       }
 
       if (url.pathname === "/auth/logout" && request.method === "POST") {
+        sessionExpired = true
         return response(request, null, 204)
       }
 

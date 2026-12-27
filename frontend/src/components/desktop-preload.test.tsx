@@ -45,7 +45,9 @@ function onRuntime(kind: "tauri" | "web") {
 
 function setUp(client = new QueryClient()) {
   const wrapper = ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    <QueryClientProvider client={client}>
+      {children}
+    </QueryClientProvider>
   )
   const view = render(<DesktopPreload />, { wrapper })
   return {
@@ -128,7 +130,9 @@ describe("DesktopPreload", () => {
       .mockRejectedValueOnce(new TypeError("offline"))
       .mockResolvedValue("loaded")
     const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      <QueryClientProvider client={client}>
+        {children}
+      </QueryClientProvider>
     )
     const { result } = renderHook(
       () => useQuery({ queryKey: ["reviews", "review-a"], queryFn: load, retry: false }),

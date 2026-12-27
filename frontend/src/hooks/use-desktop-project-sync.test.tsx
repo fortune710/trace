@@ -89,6 +89,7 @@ const syncedBefore = {
   rememberedAccountId: () => "account-a",
   hasSyncedProjects: () => true,
   markProjectsSynced: vi.fn(),
+  subscribe: () => () => undefined,
 } as unknown as DesktopCache
 
 function useStored(database: ReturnType<typeof fakeDatabase>) {
@@ -128,6 +129,26 @@ describe("desktop projects while syncing", () => {
 
     await waitFor(() => expect(result.current.list.projects[0].name).toBe("Synced name"))
     await waitFor(() => expect(result.current.detail.data?.name).toBe("Synced name"))
+  })
+
+  it("does not settle on a read of the stored projects from before the sync", async () => {
+    const database = fakeDatabase()
+    let finishRead!: () => void
+    const stalled = new Promise<void>((resolve) => (finishRead = resolve))
+    // The screen's first read starts before the sync and answers after it.
+    database.list.mockImplementationOnce(async () => {
+      await stalled
+      return []
+    })
+    useStored(database)
+    apiList.mockResolvedValue({ items: [apiProject("p1", "Synced name")], next_offset: null })
+
+    const { result } = renderHook(() => useProjects(1), { wrapper: wrapperWith() })
+    await waitFor(() => expect(database.replaceApiCache).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    finishRead()
+
+    await waitFor(() => expect(result.current.projects[0]?.name).toBe("Synced name"))
   })
 
   it("keeps loading, not empty, until a first sync fills an empty store", async () => {

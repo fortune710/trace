@@ -15,7 +15,11 @@ import { isGone } from "@/components/errors/request-errors"
 import { desktopProjectSyncQueryKey } from "@/hooks/use-desktop-project-sync"
 import { sessionQueryKey } from "@/hooks/use-session"
 import type { Session } from "@/lib/api"
-import { advanceCacheEpoch, currentCacheEpoch } from "@/lib/cache-epoch"
+import {
+  advanceCacheEpoch,
+  currentCacheEpoch,
+  queueCacheWrite,
+} from "@/lib/cache-epoch"
 import {
   desktopProjectDetailKey,
   desktopProjectListKey,
@@ -46,10 +50,14 @@ export type DesktopCache = {
   start(): () => void
   /** Whose data may be shown while the session is unconfirmed. */
   rememberedAccountId(): string | undefined
+  /** A slow load can outlast the start, and find the account after it. */
+  isLoading(): boolean
+  /** Calls the listener when a load finishes. Returns how to stop. */
+  subscribe(listener: () => void): () => void
   markProjectsSynced(accountId: string): void
   /** Whether an empty list of stored projects means there are none. */
   hasSyncedProjects(accountId: string): boolean
-  /** Removes the data from memory and disk. */
+  /** Removes the data from memory and disk. Rejects if the disk would not. */
   signOut(): Promise<void>
 }
 
@@ -72,22 +80,23 @@ export function createDesktopCache({
   const sessionHash = hashKey(sessionQueryKey)
   const pending = new Map<string, { accountId: string; entry: CachedQuery }>()
   let timer: ReturnType<typeof setTimeout> | undefined
-  let queue: Promise<unknown> = Promise.resolve()
   let version: Promise<string> | undefined
   let remembered: string | undefined
   let confirmed: string | undefined
-  let wiped = false
+  // The wipe under way, or the last one, unless it failed.
+  let wipe: Promise<void> | undefined
   let syncedAccount: string | undefined
+  let loading = false
+  const listeners = new Set<() => void>()
 
   // The five minutes unused data is usually kept would empty pages again.
   for (const family of [...persistedQueryFamilies, desktopProjectsQueryKey]) {
     queryClient.setQueryDefaults(family, { gcTime: Infinity })
   }
 
-  // One at a time, so that nothing queued before a wipe can land after it.
+  // A failed read or write of the cache is not worth raising.
   function enqueue(operation: () => Promise<unknown>) {
-    queue = queue.then(operation).catch(() => undefined)
-    return queue
+    return queueCacheWrite(operation).catch(() => undefined)
   }
 
   function appVersionOnce() {
@@ -133,10 +142,9 @@ export function createDesktopCache({
     })
   }
 
-  function wipeDisk() {
-    if (wiped) return queue
+  function wipeDisk(): Promise<void> {
+    if (wipe) return wipe
 
-    wiped = true
     remembered = undefined
     confirmed = undefined
     syncedAccount = undefined
@@ -146,7 +154,13 @@ export function createDesktopCache({
     advanceCacheEpoch()
     // The stored projects are going too, so the next sign-in must sync again.
     queryClient.removeQueries({ queryKey: desktopProjectSyncQueryKey })
-    return enqueue(() => store.wipe())
+    const current = queueCacheWrite(() => store.wipe())
+    // Forgotten if it fails, so that the next call tries again.
+    current.catch(() => {
+      if (wipe === current) wipe = undefined
+    })
+    wipe = current
+    return current
   }
 
   function confirmAccount(accountId: string) {
@@ -166,7 +180,7 @@ export function createDesktopCache({
     }
     confirmed = accountId
     remembered = accountId
-    wiped = false
+    wipe = undefined
   }
 
   function onSession(session: Session | null | undefined) {
@@ -196,7 +210,9 @@ export function createDesktopCache({
     if (!isPersistableQueryKey(query.queryKey)) return
 
     if (action.type === "success") {
-      save(query)
+      // Only what the server answered. A value written by hand may be a late
+      // rollback of the last account's, under a key both accounts use.
+      if (!action.manual) save(query)
     } else if (action.type === "error" && isGone(action.error)) {
       drop(query)
     }
@@ -233,42 +249,61 @@ export function createDesktopCache({
     }
   }
 
+  async function restore() {
+    const epoch = currentCacheEpoch()
+    // A slow read can finish after a sign-out or another account's sign-in.
+    const isStale = (accountId: string) =>
+      epoch !== currentCacheEpoch() ||
+      (confirmed !== undefined && confirmed !== accountId)
+
+    const account = await store.account()
+    if (!account || isStale(account.accountId)) return
+
+    const hasSynced = account.projectsSyncedAt !== null
+    // Either can fail without costing the other.
+    const [entries, fillProjects] = await Promise.all([
+      appVersionOnce()
+        .then((appVersion) =>
+          store.read(account.accountId, { appVersion, now: now() }),
+        )
+        .catch(() => []),
+      readProjects(account.accountId, hasSynced).catch(() => undefined),
+    ])
+    if (isStale(account.accountId)) return
+
+    remembered = account.accountId
+    if (hasSynced) syncedAccount = account.accountId
+    for (const { queryKey, data, dataUpdatedAt } of entries) {
+      if (isPersistableQueryKey(queryKey)) {
+        fill(queryKey, data, dataUpdatedAt)
+      }
+    }
+    fillProjects?.()
+  }
+
   return {
     async load() {
-      const epoch = currentCacheEpoch()
-      // A slow read can finish after a sign-out or another account's sign-in.
-      const isStale = (accountId: string) =>
-        epoch !== currentCacheEpoch() ||
-        (confirmed !== undefined && confirmed !== accountId)
-
-      const account = await store.account()
-      if (!account || isStale(account.accountId)) return
-
-      const hasSynced = account.projectsSyncedAt !== null
-      // Either can fail without costing the other.
-      const [entries, fillProjects] = await Promise.all([
-        appVersionOnce()
-          .then((appVersion) =>
-            store.read(account.accountId, { appVersion, now: now() }),
-          )
-          .catch(() => []),
-        readProjects(account.accountId, hasSynced).catch(() => undefined),
-      ])
-      if (isStale(account.accountId)) return
-
-      remembered = account.accountId
-      if (hasSynced) syncedAccount = account.accountId
-      for (const { queryKey, data, dataUpdatedAt } of entries) {
-        if (isPersistableQueryKey(queryKey)) {
-          fill(queryKey, data, dataUpdatedAt)
-        }
+      loading = true
+      try {
+        await restore()
+      } finally {
+        loading = false
+        listeners.forEach((listener) => listener())
       }
-      fillProjects?.()
     },
 
     start: () => queryClient.getQueryCache().subscribe(onCacheEvent),
 
     rememberedAccountId: () => remembered,
+
+    isLoading: () => loading,
+
+    subscribe(listener) {
+      listeners.add(listener)
+      return () => {
+        listeners.delete(listener)
+      }
+    },
 
     markProjectsSynced(accountId) {
       // The session can end while a sync is still running.

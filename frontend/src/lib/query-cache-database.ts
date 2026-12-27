@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { loadDesktopDatabase, type SqlDatabase } from "@/lib/desktop-database"
 import {
   CACHE_MAX_AGE_MS,
-  CACHE_MAX_ENTRY_CHARACTERS,
+  CACHE_MAX_ENTRY_BYTES,
   CACHE_MAX_ROWS,
 } from "@/lib/query-cache-policy"
 
@@ -122,7 +122,7 @@ export class QueryCacheDatabase implements QueryCacheStore {
     appVersion: string,
   ): Promise<void> {
     const data = JSON.stringify(entry.data)
-    if (data.length > CACHE_MAX_ENTRY_CHARACTERS) {
+    if (new TextEncoder().encode(data).byteLength > CACHE_MAX_ENTRY_BYTES) {
       await this.remove(accountId, entry.queryHash)
       return
     }

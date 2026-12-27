@@ -6,7 +6,7 @@ import type { QueryKey } from "@tanstack/react-query"
 
 export const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 export const CACHE_MAX_ROWS = 500
-export const CACHE_MAX_ENTRY_CHARACTERS = 1_000_000
+export const CACHE_MAX_ENTRY_BYTES = 1_000_000
 
 /** Every saved key starts with one of these. */
 export const persistedQueryFamilies: QueryKey[] = [

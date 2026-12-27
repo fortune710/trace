@@ -165,13 +165,7 @@ describe("desktop logout", () => {
     vi.restoreAllMocks()
   })
 
-  it.each([
-    ["succeeds", () => Promise.resolve()],
-    ["cannot reach the server", () => Promise.reject(new TypeError("offline"))],
-  ])("removes cached data when it %s", async (_name, respond) => {
-    vi.spyOn(authApi, "logout").mockImplementation(respond)
-    // The page must not wait for the disk before it leaves.
-    const signOut = vi.fn(() => new Promise<void>(() => undefined))
+  function logOut(signOut: () => Promise<void>) {
     const client = new QueryClient()
     client.setQueryData(["auth", "session"], session)
 
@@ -187,8 +181,48 @@ describe("desktop logout", () => {
     const settled = vi.fn()
     act(() => result.current.mutate(undefined, { onSettled: settled }))
 
+    return { client, settled }
+  }
+
+  it.each([
+    ["succeeds", () => Promise.resolve()],
+    ["cannot reach the server", () => Promise.reject(new TypeError("offline"))],
+  ])("removes cached data when it %s", async (_name, respond) => {
+    vi.spyOn(authApi, "logout").mockImplementation(respond)
+    const signOut = vi.fn(async () => undefined)
+
+    const { client, settled } = logOut(signOut)
+
     await waitFor(() => expect(settled).toHaveBeenCalled())
     expect(signOut).toHaveBeenCalledOnce()
+    expect(client.getQueryData(["auth", "session"])).toBeNull()
+  })
+
+  // Quitting on the sign-in page must leave nothing behind.
+  it("is not finished until the disk is clean", async () => {
+    vi.spyOn(authApi, "logout").mockResolvedValue(undefined)
+    let finish!: () => void
+    const signOut = vi.fn(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    )
+
+    const { client, settled } = logOut(signOut)
+    await waitFor(() => expect(signOut).toHaveBeenCalled())
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(settled).not.toHaveBeenCalled()
+    expect(client.getQueryData(["auth", "session"])).toEqual(session)
+    finish()
+    await waitFor(() => expect(settled).toHaveBeenCalled())
+    expect(client.getQueryData(["auth", "session"])).toBeNull()
+  })
+
+  it("still signs out when the disk cannot be cleaned", async () => {
+    vi.spyOn(authApi, "logout").mockResolvedValue(undefined)
+
+    const { client, settled } = logOut(() => Promise.reject(new Error("busy")))
+
+    await waitFor(() => expect(settled).toHaveBeenCalled())
     expect(client.getQueryData(["auth", "session"])).toBeNull()
   })
 })

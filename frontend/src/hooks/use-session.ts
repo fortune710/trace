@@ -111,11 +111,13 @@ export function useLogout() {
       trackEvent('auth_logout_clicked')
     },
     onError: () => boundary.clearIntentionalLogout(),
-    onSettled: () => {
+    onSettled: async () => {
       resetAnalytics()
       // Whether or not the server heard, nothing of this account stays here.
-      // Not awaited: the caller leaves the page before the guard sees this.
-      void cache?.signOut()
+      // The session is cleared once the disk is clean, so that quitting on the
+      // sign-in page leaves nothing behind. A wipe that failed is tried again
+      // as the session clears.
+      await cache?.signOut().catch(() => undefined)
       queryClient.setQueryData(sessionQueryKey, null)
     },
   })

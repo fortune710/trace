@@ -1,5 +1,5 @@
 import { projectsApi, type ProjectPage } from "@/lib/api"
-import { currentCacheEpoch } from "@/lib/cache-epoch"
+import { currentCacheEpoch, queueCacheWrite } from "@/lib/cache-epoch"
 import {
   mergeApiProjectCache,
   type ApiProjectSync,
@@ -40,15 +40,17 @@ export class DesktopApiProjectSynchronizer implements ApiProjectSync {
       if (isWiped()) return discarded
 
       const merged = mergeApiProjectCache(existing, apiProjects, accountId, fetchedAt)
-      await this.store.replaceApiCache(
-        accountId,
-        merged.filter((project) => project.persistence === "api_cache"),
-        fetchedAt,
-      )
-      if (isWiped()) {
-        await this.store.replaceApiCache(accountId, [], fetchedAt)
-        return discarded
-      }
+      // A wipe queued ahead of this write means it must not happen, and one
+      // queued behind it removes what it wrote.
+      await queueCacheWrite(async () => {
+        if (isWiped()) return
+        await this.store.replaceApiCache(
+          accountId,
+          merged.filter((project) => project.persistence === "api_cache"),
+          fetchedAt,
+        )
+      })
+      if (isWiped()) return discarded
 
       return {
         projects: await this.store.list(accountId),

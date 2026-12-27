@@ -38,6 +38,9 @@ const WIPE: [&str; 3] = [
     "DELETE FROM desktop_projects WHERE persistence = 'api_cache'",
 ];
 
+/// How often to try to empty the write-ahead log while something else reads it.
+const CHECKPOINT_ATTEMPTS: u32 = 3;
+
 async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let statements = WIPE.map(|query| Statement {
         query: query.to_string(),
@@ -48,10 +51,19 @@ async fn wipe(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     // and in the write-ahead log until that is emptied.
     let mut connection = pool.acquire().await?;
     sqlx::query("VACUUM").execute(&mut *connection).await?;
-    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-        .execute(&mut *connection)
-        .await?;
-    Ok(())
+    for _ in 0..CHECKPOINT_ATTEMPTS {
+        // A log still in use is reported in the row, not as an error. Each try
+        // waits as long as the connection's busy timeout.
+        let (busy, _, _): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&mut *connection)
+            .await?;
+        if busy == 0 {
+            return Ok(());
+        }
+    }
+    Err(sqlx::Error::Protocol(
+        "the write-ahead log is still in use".to_string(),
+    ))
 }
 
 #[tauri::command]
@@ -141,27 +153,72 @@ mod tests {
             .unwrap()
     }
 
+    /// A migrated database with a write-ahead log, like the app's.
+    async fn app_pool(name: &str) -> (SqlitePool, [std::path::PathBuf; 2]) {
+        let path = std::env::temp_dir().join(format!("trace-{name}-{}.db", std::process::id()));
+        let log = path.with_extension("db-wal");
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(&log);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(4)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true)
+                    .journal_mode(SqliteJournalMode::Wal)
+                    // Short, so that a test does not sit out the real wait.
+                    .busy_timeout(std::time::Duration::from_millis(20)),
+            )
+            .await
+            .unwrap();
+        for migration in MIGRATIONS {
+            sqlx::raw_sql(migration).execute(&pool).await.unwrap();
+        }
+        (pool, [path, log])
+    }
+
+    fn holds_marker(file: &std::path::Path) -> bool {
+        std::fs::read(file)
+            .unwrap_or_default()
+            .windows(MARKER.len())
+            .any(|window| window == MARKER.as_bytes())
+    }
+
+    #[test]
+    fn wiping_fails_while_a_reader_keeps_the_log_from_emptying() {
+        tauri::async_runtime::block_on(async {
+            let (pool, files) = app_pool("wipe-busy").await;
+            sqlx::query("INSERT INTO query_cache VALUES ('a', 'hash', '[]', $1, 1, '1.0.0')")
+                .bind(MARKER)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let mut reader = pool.acquire().await.unwrap();
+            sqlx::query("BEGIN").execute(&mut *reader).await.unwrap();
+            sqlx::query("SELECT data FROM query_cache")
+                .fetch_all(&mut *reader)
+                .await
+                .unwrap();
+
+            assert!(wipe(&pool).await.is_err());
+
+            sqlx::query("COMMIT").execute(&mut *reader).await.unwrap();
+            drop(reader);
+            wipe(&pool).await.unwrap();
+            for file in &files {
+                assert!(!holds_marker(file), "{}", file.display());
+            }
+            pool.close().await;
+            for file in files {
+                let _ = std::fs::remove_file(file);
+            }
+        });
+    }
+
     #[test]
     fn wiping_leaves_no_cached_text_and_keeps_local_projects() {
         tauri::async_runtime::block_on(async {
-            let path = std::env::temp_dir().join(format!("trace-wipe-{}.db", std::process::id()));
-            let log = path.with_extension("db-wal");
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_file(&log);
-            // The app's database uses a write-ahead log, so the test does too.
-            let pool = SqlitePoolOptions::new()
-                .max_connections(4)
-                .connect_with(
-                    SqliteConnectOptions::new()
-                        .filename(&path)
-                        .create_if_missing(true)
-                        .journal_mode(SqliteJournalMode::Wal),
-                )
-                .await
-                .unwrap();
-            for migration in MIGRATIONS {
-                sqlx::raw_sql(migration).execute(&pool).await.unwrap();
-            }
+            let (pool, files) = app_pool("wipe").await;
             let body = MARKER.repeat(200);
             sqlx::raw_sql(&format!(
                 "INSERT INTO local_sources
@@ -186,12 +243,9 @@ mod tests {
 
             wipe(&pool).await.unwrap();
 
-            for file in [&path, &log] {
-                let bytes = std::fs::read(file).unwrap_or_default();
+            for file in &files {
                 assert!(
-                    !bytes
-                        .windows(MARKER.len())
-                        .any(|window| window == MARKER.as_bytes()),
+                    !holds_marker(file),
                     "cached text is still in {}",
                     file.display()
                 );
@@ -201,8 +255,9 @@ mod tests {
             assert_eq!(count(&pool, "desktop_projects").await, 1);
             assert_eq!(count(&pool, "local_sources").await, 1);
             pool.close().await;
-            let _ = std::fs::remove_file(path);
-            let _ = std::fs::remove_file(log);
+            for file in files {
+                let _ = std::fs::remove_file(file);
+            }
         });
     }
 

@@ -41,8 +41,10 @@ export function useDesktopProjectSync() {
       if (result.status === "fresh") {
         cache?.markProjectsSynced(accountId!)
       }
-      // Stored projects are on screen already, so read them again. Waiting
-      // means a finished sync is never seen beside the list from before it.
+      // Stored projects are on screen already, so read them again. A read still
+      // under way began before the sync wrote, so it is dropped, not joined.
+      // Waiting means a finished sync is never seen beside the old list.
+      await queryClient.cancelQueries({ queryKey: desktopProjectsQueryKey })
       await queryClient.invalidateQueries({ queryKey: desktopProjectsQueryKey })
       return result
     },
