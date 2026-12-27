@@ -5,8 +5,76 @@ import path from "node:path"
 
 import { Database } from "bun:sqlite"
 
+import { QueryCacheDatabase } from "../../frontend/src/lib/query-cache-database"
+import {
+  CACHE_MAX_AGE_MS,
+  CACHE_MAX_ROWS,
+} from "../../frontend/src/lib/query-cache-policy"
+
 const temporaryDirectory = await mkdtemp(path.join(os.tmpdir(), "trace-desktop-sqlite-"))
 const database = new Database(path.join(temporaryDirectory, "trace.db"))
+
+// The app's own store, run against a real database.
+async function checkQueryCache() {
+  const cache = new QueryCacheDatabase(
+    Promise.resolve({
+      execute: async (query: string, values: unknown[] = []) => ({
+        rowsAffected: database.query(query).run(...(values as string[])).changes,
+      }),
+      select: async <T>(query: string, values: unknown[] = []) =>
+        database.query(query).all(...(values as string[])) as T[],
+      transaction: async () => {
+        throw new Error("the query cache does not use transactions")
+      },
+    }),
+  )
+  const now = CACHE_MAX_AGE_MS * 10
+  const entry = (name: string, dataUpdatedAt = now) => ({
+    queryHash: name,
+    queryKey: ["reviews", name],
+    data: { name },
+    dataUpdatedAt,
+  })
+  const read = async (accountId: string, appVersion = "1.0.0") =>
+    (await cache.read(accountId, { appVersion, now }))
+      .map((item) => item.queryHash)
+      .sort()
+
+  await cache.write("account-a", entry("one"), "1.0.0")
+  await cache.write("account-a", { ...entry("one"), data: { name: "newer" } }, "1.0.0")
+  await cache.write("account-a", entry("expired", now - CACHE_MAX_AGE_MS - 1), "1.0.0")
+  await cache.write("account-b", entry("theirs"), "1.0.0")
+  assert.deepEqual(await read("account-a"), ["one"])
+  assert.deepEqual(await read("account-b"), ["theirs"])
+  assert.deepEqual(
+    (await cache.read("account-a", { appVersion: "1.0.0", now }))[0]?.data,
+    { name: "newer" },
+  )
+  assert.deepEqual(await read("account-b", "2.0.0"), [])
+
+  for (let index = 0; index <= CACHE_MAX_ROWS; index += 1) {
+    await cache.write("account-a", entry(`row-${index}`, now - 1_000 + index), "1.0.0")
+  }
+  const kept = await read("account-a")
+  assert.equal(kept.length, CACHE_MAX_ROWS)
+  assert.equal(kept.includes("row-0"), false, "the oldest row is dropped")
+
+  await cache.remove("account-a", "one")
+  assert.equal((await read("account-a")).includes("one"), false)
+
+  await cache.setAccount("account-a")
+  await cache.markProjectsSynced("account-a", "synced")
+  await cache.setAccount("account-a")
+  assert.deepEqual(await cache.account(), {
+    accountId: "account-a",
+    projectsSyncedAt: "synced",
+  })
+  await cache.setAccount("account-b")
+  assert.deepEqual(await cache.account(), {
+    accountId: "account-b",
+    projectsSyncedAt: null,
+  })
+}
 
 try {
   const migrationFiles = [
@@ -15,6 +83,8 @@ try {
     "../../frontend/src-tauri/migrations/003_local_project_api_identity.sql",
     "../../frontend/src-tauri/migrations/004_local_review_state.sql",
     "../../frontend/src-tauri/migrations/005_local_desktop_telemetry.sql",
+    "../../frontend/src-tauri/migrations/006_desktop_telemetry_retention.sql",
+    "../../frontend/src-tauri/migrations/007_query_cache.sql",
   ]
 
   for (const migrationFile of migrationFiles) {
@@ -160,6 +230,8 @@ try {
 
   assert.equal(count("local_sources", "account-a"), 1)
   assert.equal(count("desktop_projects", "account-a"), 2)
+
+  await checkQueryCache()
   console.log("desktop SQLite integration checks passed")
 } finally {
   database.close()

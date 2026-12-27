@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite"
 import assert from "node:assert/strict"
 import { createWriteStream } from "node:fs"
 import { execFileSync, spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from "node:child_process"
@@ -130,7 +131,35 @@ async function withDesktopDriver(
   }
 }
 
+// Cached pages appear before the session is confirmed, and actions need it.
+async function waitForSignIn(driver: WebDriverClient) {
+  await driver.waitForText("css selector", "body", "Desktop Tester")
+}
+
+// Where the app keeps its database.
+function databasePath() {
+  const directory =
+    process.platform === "win32"
+      ? process.env.APPDATA!
+      : path.join(os.homedir(), "Library", "Application Support")
+
+  return path.join(directory, "com.trace.desktop", "trace.db")
+}
+
+function savedQueryKeys() {
+  const database = new Database(databasePath(), { readonly: true })
+  try {
+    return database
+      .query<{ query_key: string }, []>("SELECT query_key FROM query_cache")
+      .all()
+      .map((row) => row.query_key)
+  } finally {
+    database.close()
+  }
+}
+
 async function openLocalFolderPicker(driver: WebDriverClient) {
+  await waitForSignIn(driver)
   await driver.waitForText("css selector", "body", "Projects")
   await driver.click("xpath", "//button[contains(normalize-space(.), 'Create project')]")
   await driver.click("xpath", "//button[.//span[normalize-space(.)='Local folder']]")
@@ -208,6 +237,7 @@ async function run() {
         await driver.waitFor(async () => driver.currentUrl(), (url) => url.includes("/reviews/review-desktop-e2e"))
 
         await driver.navigate("http://tauri.localhost/reviews/review-desktop-e2e/findings/finding-desktop-e2e")
+        await waitForSignIn(driver)
         await driver.waitForElement("xpath", "//button[normalize-space(.)='Apply change']")
         api.failNextLocalApply()
         await driver.click("xpath", "//button[normalize-space(.)='Apply change']")
@@ -267,6 +297,7 @@ async function run() {
       async (driver) => {
         await driver.waitForText("css selector", "body", "Projects")
         await driver.navigate(remediationProjectUrl)
+        await waitForSignIn(driver)
         await driver.waitForElement("xpath", "//button[normalize-space(.)='Start review']")
         await driver.click("xpath", "//button[normalize-space(.)='Start review']")
         await driver.waitForElement("css selector", "#review-agent-agent-desktop-e2e")
@@ -310,6 +341,46 @@ async function run() {
         const body = await driver.waitForText("css selector", "body", "Choose a folder rather than a file")
         assertPathFree(body, [filePath])
         await closeCreateProjectDialog(driver)
+      },
+    )
+
+    // What one launch loaded, the next shows before the server answers.
+    await withDesktopDriver(
+      "__cancel__",
+      "cache-before-restart",
+      testResultsDirectory,
+      async (driver) => {
+        await waitForSignIn(driver)
+        // The driver kills the app, so wait until the write has reached disk.
+        await driver.waitFor(
+          async () => savedQueryKeys(),
+          (keys) => keys.includes(JSON.stringify(["agents", 1, 9, "all"])),
+          "the agent list to be saved",
+        )
+      },
+    )
+
+    api.holdResponses()
+    await withDesktopDriver(
+      "__cancel__",
+      "cache-after-restart",
+      testResultsDirectory,
+      async (driver) => {
+        await driver.navigate("http://tauri.localhost/agents")
+        await driver.waitForText("css selector", "body", "Desktop reviewer")
+
+        api.renameAgent("Renamed reviewer")
+        api.releaseResponses()
+        await driver.waitForText("css selector", "body", "Renamed reviewer")
+
+        await driver.click("xpath", "//button[starts-with(@aria-label, 'Open account menu')]")
+        await driver.click("xpath", "//button[contains(normalize-space(.), 'Log Out')]")
+        await driver.waitForElement("css selector", "#email")
+        await driver.waitFor(
+          async () => savedQueryKeys(),
+          (keys) => keys.length === 0,
+          "the cache to be wiped",
+        )
       },
     )
 

@@ -49,6 +49,12 @@ pub fn run() {
             sql: include_str!("../migrations/006_desktop_telemetry_retention.sql"),
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 7,
+            description: "keep loaded data for the next launch",
+            sql: include_str!("../migrations/007_query_cache.sql"),
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ];
 
     let mut context: tauri::Context = tauri::generate_context!();
@@ -70,7 +76,8 @@ pub fn run() {
             folder_picker::restore_local_remediation,
             telemetry::desktop_telemetry_platform,
             telemetry::compress_desktop_telemetry,
-            local_database::execute_local_transaction
+            local_database::execute_local_transaction,
+            local_database::wipe_local_cache
         ])
         .plugin(tauri_plugin_single_instance::init(|_app, _argv, _cwd| {}))
         .plugin(tauri_plugin_deep_link::init())
@@ -84,6 +91,9 @@ pub fn run() {
                 .build(),
         )
         .setup(move |app| {
+            // The database holds findings. A failure here must not stop the app:
+            // the system already keeps other users out of the parent folder.
+            let _ = private_file::restrict_folder_to_owner(&app.path().app_config_dir()?);
             let app_data = app.path().app_data_dir()?;
             let cookies = app_data.join("session-cookies.json");
             let granted = app_data.join("granted-folders.json");

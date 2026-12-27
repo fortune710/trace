@@ -1,6 +1,7 @@
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use reqwest::{Client, Method, Url, header::HeaderName};
@@ -8,6 +9,14 @@ use serde::{Deserialize, Serialize};
 use tauri::State;
 
 use crate::{notification_stream::ActiveStream, session_cookies::SessionCookies};
+
+/// The app's requests for data wait for the session check, so a server that
+/// accepts one of these and never answers would otherwise hold the app for good.
+const SESSION_TIMEOUT: Duration = Duration::from_secs(20);
+
+fn holds_up_the_app(path: &str) -> bool {
+    matches!(path, "/auth/session" | "/auth/csrf" | "/auth/refresh")
+}
 
 pub struct DesktopHttp {
     pub(crate) client: Client,
@@ -104,10 +113,14 @@ pub async fn desktop_http_request(
     state: State<'_, DesktopHttp>,
     request: DesktopRequest,
 ) -> Result<DesktopResponse, String> {
-    send(&state.client, request).await
+    send(&state.client, request, SESSION_TIMEOUT).await
 }
 
-async fn send(client: &Client, request: DesktopRequest) -> Result<DesktopResponse, String> {
+async fn send(
+    client: &Client,
+    request: DesktopRequest,
+    session_timeout: Duration,
+) -> Result<DesktopResponse, String> {
     let url = validated_url(&request.base_url, &request.path)?;
     let method = match request.method.as_str() {
         "GET" => Method::GET,
@@ -117,6 +130,10 @@ async fn send(client: &Client, request: DesktopRequest) -> Result<DesktopRespons
         _ => return Err("Unsupported desktop API method".into()),
     };
     let mut builder = client.request(method, url);
+    // Only these: the notification stream uses this client and stays open.
+    if holds_up_the_app(&request.path) {
+        builder = builder.timeout(session_timeout);
+    }
     for (name, value) in request.headers {
         let normalized = name.to_ascii_lowercase();
         if !matches!(
@@ -192,11 +209,15 @@ mod tests {
         net::TcpListener,
         path::PathBuf,
         sync::mpsc,
+        time::Duration,
     };
 
     use tauri::async_runtime::block_on;
 
-    use super::{DesktopHttp, DesktopRequest, DesktopResponse, send, validated_url};
+    use super::{
+        DesktopHttp, DesktopRequest, DesktopResponse, SESSION_TIMEOUT, holds_up_the_app, send,
+        validated_url,
+    };
 
     const SIGN_IN: &str = "HTTP/1.1 200 OK\r\n\
         Set-Cookie: trace_refresh=refresh-secret; Max-Age=600; Path=/auth; HttpOnly\r\n\
@@ -239,7 +260,7 @@ mod tests {
             headers: HashMap::new(),
             body: None,
         };
-        block_on(send(&http.client, request)).expect("response")
+        block_on(send(&http.client, request, SESSION_TIMEOUT)).expect("response")
     }
 
     #[test]
@@ -323,6 +344,39 @@ mod tests {
 
         let returned = serde_json::to_string(&response).expect("serialized response");
         assert!(!returned.contains("refresh-secret"));
+    }
+
+    #[test]
+    fn gives_up_on_a_session_request_that_is_never_answered() {
+        // Listening, so the request connects, but nothing ever replies.
+        let listener = TcpListener::bind("127.0.0.1:0").expect("test server");
+        let base_url = format!("http://{}", listener.local_addr().expect("address"));
+        let http = DesktopHttp::open(cookie_file("stalled")).expect("launch");
+        let request = DesktopRequest {
+            base_url,
+            path: "/auth/session".to_owned(),
+            method: "GET".to_owned(),
+            headers: HashMap::new(),
+            body: None,
+        };
+
+        let result = block_on(send(&http.client, request, Duration::from_millis(100)));
+
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn bounds_only_the_session_requests() {
+        for path in ["/auth/session", "/auth/csrf", "/auth/refresh"] {
+            assert!(holds_up_the_app(path), "{path}");
+        }
+        for path in [
+            "/auth/login",
+            "/api/v1/projects",
+            "/api/v1/notifications/stream",
+        ] {
+            assert!(!holds_up_the_app(path), "{path}");
+        }
     }
 
     #[test]

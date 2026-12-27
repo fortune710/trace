@@ -1,5 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core"
 
+import { loadDesktopDatabase } from "@/lib/desktop-database"
+
 type SqlDatabase = {
   execute(query: string, bindValues?: unknown[]): Promise<{ rowsAffected: number }>
 }
@@ -37,15 +39,6 @@ export type DesktopTelemetryEntry = {
   errorCode?: string
   httpStatus?: number
   stage?: string
-}
-
-const databasePath = "sqlite:trace.db"
-
-async function loadDatabase(): Promise<SqlDatabase> {
-  const { default: Database } = await import("@tauri-apps/plugin-sql")
-  const database = await Database.load(databasePath)
-  await database.execute("PRAGMA busy_timeout = 5000")
-  return database
 }
 
 async function platform(): Promise<DesktopPlatform> {
@@ -107,7 +100,7 @@ export function createDesktopTelemetry(
 
 export const desktopTelemetry = createDesktopTelemetry({
   isDesktop: isTauri,
-  loadDatabase,
+  loadDatabase: loadDesktopDatabase,
   platform,
   compress,
   now: () => new Date().toISOString(),

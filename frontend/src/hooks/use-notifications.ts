@@ -1,5 +1,6 @@
 import {
   type InfiniteData,
+  infiniteQueryOptions,
   useInfiniteQuery,
   useMutation,
   useQueryClient,
@@ -80,18 +81,21 @@ function restoreNotificationCache(
   })
 }
 
+/** Shared with the desktop preload, so that the page finds its results. */
+export const notificationsQueryOptions = infiniteQueryOptions({
+  queryKey: [...notificationsQueryKey, PAGE_SIZE],
+  initialPageParam: 1,
+  queryFn: ({ pageParam }) =>
+    notificationsApi.list({ page: pageParam, pageSize: PAGE_SIZE }),
+  getNextPageParam: (lastPage) =>
+    lastPage.next_offset === null
+      ? undefined
+      : Math.floor(lastPage.next_offset / PAGE_SIZE) + 1,
+  retry: false,
+})
+
 export function useNotifications() {
-  const query = useInfiniteQuery({
-    queryKey: [...notificationsQueryKey, PAGE_SIZE],
-    initialPageParam: 1,
-    queryFn: ({ pageParam }) =>
-      notificationsApi.list({ page: pageParam, pageSize: PAGE_SIZE }),
-    getNextPageParam: (lastPage) =>
-      lastPage.next_offset === null
-        ? undefined
-        : Math.floor(lastPage.next_offset / PAGE_SIZE) + 1,
-    retry: false,
-  })
+  const query = useInfiniteQuery(notificationsQueryOptions)
 
   return {
     ...query,

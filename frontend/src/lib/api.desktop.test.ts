@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import * as api from "@/lib/api"
+import { holdApiRequests, releaseApiRequests } from "@/lib/session-gate"
 import type { DesktopRequest } from "@/lib/desktop-http"
 
 const invoke = vi.hoisted(() => vi.fn())
@@ -154,5 +155,39 @@ describe("API requests in the desktop app", () => {
     expect(sent?.[0]).toBe("desktop_http_request")
     // Rust only forwards these paths.
     expect(sent?.[1].request.path).toMatch(/^\/(auth|api\/v1)\//)
+  })
+})
+
+describe("requests while the session is unconfirmed", () => {
+  beforeEach(() => {
+    invoke.mockReset()
+    invoke.mockResolvedValue({
+      status: 200,
+      body: "{}",
+      retryAfter: null,
+      requestId: null,
+    })
+  })
+
+  afterEach(releaseApiRequests)
+
+  it("waits to send a data request until the session has been checked", async () => {
+    holdApiRequests()
+    const request = api.agentsApi.get("agent-1")
+
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(invoke).not.toHaveBeenCalled()
+
+    releaseApiRequests()
+    await request
+    expect(invoke).toHaveBeenCalledOnce()
+  })
+
+  it("sends the requests that check the session", async () => {
+    holdApiRequests()
+
+    await api.authApi.session()
+
+    expect(invoke).toHaveBeenCalledOnce()
   })
 })

@@ -8,6 +8,7 @@ import {
 import { desktopTelemetry } from "@/lib/desktop-telemetry"
 import { desktopRequest } from "@/lib/desktop-http"
 import { runtimeConfig } from "@/lib/runtime-config"
+import { apiRequestsReleased } from "@/lib/session-gate"
 
 export type Session = {
   user_id: string
@@ -601,6 +602,11 @@ async function request<T>(
   init: RequestInit = {},
   options: RequestOptions = {},
 ): Promise<T> {
+  const held = apiRequestsReleased()
+  if (held && !path.startsWith("/auth/")) {
+    await held
+  }
+
   const headers = new Headers(init.headers)
 
   // FormData needs the browser to set the multipart boundary itself.

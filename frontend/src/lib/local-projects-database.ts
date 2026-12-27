@@ -1,6 +1,11 @@
 import { invoke } from "@tauri-apps/api/core"
 
 import {
+  loadDesktopDatabase,
+  type SqlDatabase,
+  type SqlStatement,
+} from "@/lib/desktop-database"
+import {
   LocalProjectCreationError,
   LocalSourceValidationError,
   type DesktopLocalSource,
@@ -10,17 +15,6 @@ import {
   type LocalSourceAvailability,
   type LocalSourceRegistry,
 } from "@/lib/desktop-projects"
-
-type SqlStatement = {
-  query: string
-  values: Array<string | null>
-}
-
-type SqlDatabase = {
-  execute(query: string, bindValues?: unknown[]): Promise<{ rowsAffected: number }>
-  select<T>(query: string, bindValues?: unknown[]): Promise<T[]>
-  transaction(statements: SqlStatement[]): Promise<void>
-}
 
 type ProjectRow = {
   id: string
@@ -61,22 +55,7 @@ type NativeFolderError = {
   code?: string
 }
 
-const databasePath = "sqlite:trace.db"
-const busyTimeoutMilliseconds = 5000
 let databasePromise: Promise<LocalProjectsDatabase> | undefined
-
-async function loadDatabase(): Promise<SqlDatabase> {
-  const { default: Database } = await import("@tauri-apps/plugin-sql")
-  const database = await Database.load(databasePath)
-  await database.execute(`PRAGMA busy_timeout = ${busyTimeoutMilliseconds}`)
-  return {
-    execute: (query, bindValues) => database.execute(query, bindValues),
-    select: <T>(query: string, bindValues?: unknown[]) => database.select<T[]>(query, bindValues),
-    // The plugin may run each execute call on a different pooled connection, so
-    // transactions go through a command that holds one connection throughout.
-    transaction: (statements) => invoke<void>("execute_local_transaction", { statements }),
-  }
-}
 
 function now() {
   return new Date().toISOString()
@@ -184,7 +163,7 @@ function projectFromRow(row: ProjectRow): DesktopProjectRecord {
 export class LocalProjectsDatabase implements LocalProjectStore, LocalSourceRegistry {
   private readonly database: Promise<SqlDatabase>
 
-  constructor(database: Promise<SqlDatabase> = loadDatabase()) {
+  constructor(database: Promise<SqlDatabase> = loadDesktopDatabase()) {
     this.database = database
   }
 

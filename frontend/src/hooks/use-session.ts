@@ -5,8 +5,14 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
-import { authApi, isUnauthenticated, type Session } from '@/lib/api'
+import { useContext } from 'react'
+import { ApiError, authApi, isUnauthenticated, type Session } from '@/lib/api'
+import { getRuntimeKind } from '@/hooks/use-runtime-environment'
+import { releaseApiRequests } from '@/lib/session-gate'
+import { DesktopCacheContext } from '@/lib/desktop-cache-context'
+import type { DesktopCache } from '@/lib/query-cache'
 import { useSessionBoundary } from '@/components/auth/session-boundary-context'
+import { toast } from '@/components/ui/toast'
 import { resetAnalytics, trackEvent } from '@/lib/analytics'
 
 export const sessionQueryKey = ['auth', 'session'] as const
@@ -49,7 +55,12 @@ function refreshOnce() {
   return refreshInFlight
 }
 
-async function loadSession(): Promise<Session | null> {
+/** The server did not say no: it could not be reached, or could not answer. */
+function isUnanswered(error: unknown) {
+  return !(error instanceof ApiError) || error.status === 429 || error.status >= 500
+}
+
+async function checkSession(): Promise<Session | null> {
   try {
     return await authApi.session()
   } catch (error) {
@@ -61,8 +72,21 @@ async function loadSession(): Promise<Session | null> {
   try {
     await refreshOnce()
     return await authApi.session()
-  } catch {
+  } catch (error) {
+    // The desktop app drops its cached data when signed out, so there only a
+    // real refusal counts.
+    if (getRuntimeKind() === 'tauri' && isUnanswered(error)) {
+      throw error
+    }
     return null
+  }
+}
+
+async function loadSession() {
+  try {
+    return await checkSession()
+  } finally {
+    releaseApiRequests()
   }
 }
 
@@ -76,9 +100,39 @@ export function useSession() {
   })
 }
 
+/**
+ * Removes what the desktop app saved. If the disk will not have it, says so and
+ * offers to try again.
+ */
+async function removeSavedData(
+  cache: DesktopCache,
+  isSignedOut: () => boolean,
+) {
+  try {
+    // A busy database is worth a second try.
+    await cache.signOut().catch(() => cache.signOut())
+  } catch {
+    const id = toast.add({
+      type: 'error',
+      title: 'Saved data may still be on this device',
+      description: 'Trace could not remove it.',
+      timeout: 0,
+      actionProps: {
+        children: 'Retry',
+        onClick: () => {
+          toast.close(id)
+          // Someone who has signed in since keeps their data.
+          if (isSignedOut()) void removeSavedData(cache, isSignedOut)
+        },
+      },
+    })
+  }
+}
+
 export function useLogout() {
   const queryClient = useQueryClient()
   const boundary = useSessionBoundary()
+  const cache = useContext(DesktopCacheContext)
 
   return useMutation({
     mutationFn: authApi.logout,
@@ -88,8 +142,17 @@ export function useLogout() {
       trackEvent('auth_logout_clicked')
     },
     onError: () => boundary.clearIntentionalLogout(),
-    onSettled: () => {
+    onSettled: async () => {
       resetAnalytics()
+      // Whether or not the server heard, nothing of this account stays here.
+      // The session is cleared once the disk is clean, so that quitting on the
+      // sign-in page leaves nothing behind.
+      if (cache) {
+        await removeSavedData(
+          cache,
+          () => !queryClient.getQueryData(sessionQueryKey),
+        )
+      }
       queryClient.setQueryData(sessionQueryKey, null)
     },
   })

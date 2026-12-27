@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { advanceCacheEpoch, queueCacheWrite } from "@/lib/cache-epoch"
+
 import type { Project } from "@/lib/api"
 import { DesktopApiProjectSynchronizer } from "@/lib/desktop-project-sync"
 import type { DesktopProjectRecord, LocalProjectStore } from "@/lib/desktop-projects"
@@ -98,5 +100,105 @@ describe("DesktopApiProjectSynchronizer", () => {
     expect(result.status).toBe("unavailable")
     expect(result.error).toBe(failure)
     expect(result.projects).toEqual([localProject])
+  })
+})
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+describe("DesktopApiProjectSynchronizer and a wipe", () => {
+  const onePage = { items: [apiProject("one")], next_offset: null }
+
+  it.each([
+    ["answers", async () => onePage],
+    ["fails", () => Promise.reject(new TypeError("offline"))],
+  ])("writes nothing when the cache is wiped before the API %s", async (_name, respond) => {
+    const store = storeWith([])
+    const fetchPage = vi.fn(() => {
+      advanceCacheEpoch()
+      return respond()
+    })
+
+    const result = await new DesktopApiProjectSynchronizer(store, fetchPage).sync("account-a")
+
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+    expect(store.markApiCache).not.toHaveBeenCalled()
+    expect(result.status).toBe("unavailable")
+    expect(result.projects).toEqual([])
+  })
+
+  it("skips a write that a wipe was queued ahead of", async () => {
+    const store = storeWith([])
+    let finish!: () => void
+    const wipe = queueCacheWrite(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    )
+    const sync = new DesktopApiProjectSynchronizer(store, async () => onePage).sync(
+      "account-a",
+    )
+    await settle()
+
+    advanceCacheEpoch()
+    finish()
+    await wipe
+
+    await expect(sync).resolves.toMatchObject({ status: "unavailable" })
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+  })
+
+  it("lets a write under way finish before a wipe that follows", async () => {
+    const store = storeWith([])
+    const order: string[] = []
+    let finish!: () => void
+    store.replaceApiCache.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => (finish = resolve))
+      order.push("write")
+    })
+    const sync = new DesktopApiProjectSynchronizer(store, async () => onePage).sync(
+      "account-a",
+    )
+    await settle()
+
+    advanceCacheEpoch()
+    const wipe = queueCacheWrite(async () => {
+      order.push("wipe")
+    })
+    await settle()
+    expect(order).toEqual([])
+    finish()
+    await Promise.all([sync, wipe])
+
+    expect(order).toEqual(["write", "wipe"])
+  })
+
+  it("neither fetches nor writes once the account may not be stored", async () => {
+    const store = storeWith([])
+    const fetchPage = vi.fn(async () => onePage)
+
+    const result = await new DesktopApiProjectSynchronizer(
+      store,
+      fetchPage,
+      () => false,
+    ).sync("account-a")
+
+    expect(fetchPage).not.toHaveBeenCalled()
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+    expect(result.status).toBe("unavailable")
+  })
+
+  it("writes nothing when signing out begins while it fetches", async () => {
+    const store = storeWith([])
+    let mayStore = true
+    const fetchPage = async () => {
+      mayStore = false
+      return onePage
+    }
+
+    await new DesktopApiProjectSynchronizer(
+      store,
+      fetchPage,
+      () => mayStore,
+    ).sync("account-a")
+
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
   })
 })
