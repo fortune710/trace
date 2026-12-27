@@ -1,5 +1,8 @@
 import { isTauri } from "@tauri-apps/api/core"
-import { version as osVersion } from "@tauri-apps/plugin-os"
+import {
+  platform as osPlatform,
+  version as osVersion,
+} from "@tauri-apps/plugin-os"
 
 export type RuntimeKind = "tauri" | "web"
 
@@ -24,6 +27,19 @@ export function getNativeOsVersion(): string | undefined {
   } catch {
     // Without the native plugin there is no version, which must not stop the app.
     return undefined
+  }
+}
+
+// Only the macOS app draws the window controls over the page, so only there
+// does the page make room for them.
+export function hasOverlayTitleBar(): boolean {
+  if (!isTauri()) return false
+
+  try {
+    return osPlatform() === "macos"
+  } catch {
+    // Without the native plugin the platform is unknown, so change nothing.
+    return false
   }
 }
 

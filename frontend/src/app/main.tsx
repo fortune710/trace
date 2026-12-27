@@ -6,6 +6,7 @@ import App from './App.tsx'
 import { AnalyticsProvider } from '../components/analytics/analytics-provider.tsx'
 import { SessionBoundary } from '../components/auth/session-boundary.tsx'
 import { DesktopPreload } from '../components/desktop-preload.tsx'
+import { DesktopTitleBar } from '../components/layout/desktop-title-bar.tsx'
 import { CrashState } from '../components/errors/crash-state.tsx'
 import { ErrorBoundary } from '../components/errors/error-boundary.tsx'
 import { Toaster } from '../components/ui/toast.tsx'
@@ -30,6 +31,8 @@ async function start() {
       <DesktopCacheContext value={desktopCache}>
         <TooltipProvider>
           <BrowserRouter>
+            {/* Outside the boundary, so a crashed app can still be moved. */}
+            <DesktopTitleBar />
             <ErrorBoundary
               fallback={
                 <CrashState

@@ -723,5 +723,6 @@ export {
   SidebarRail,
   SidebarSeparator,
   SidebarTrigger,
+  SIDEBAR_WIDTH,
   useSidebar,
 }
