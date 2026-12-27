@@ -12,7 +12,9 @@ import {
   Settings01Icon,
 } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
+import { cn } from "cn"
 
+import { hasOverlayTitleBar } from "@/hooks/use-runtime-environment"
 import { useLogout, useSession } from "@/hooks/use-session"
 import { trackEvent } from "@/lib/analytics"
 import { Button } from "@/components/ui/button"
@@ -133,7 +135,10 @@ export function AppSidebar({ onSearch }: { onSearch: () => void }) {
 
   return (
     <Sidebar collapsible="offcanvas" className="border-sidebar-border">
-      <SidebarHeader className="px-3 py-4">
+      <SidebarHeader
+        // Starts below the window controls where the page runs under them.
+        className={cn("px-3 py-4", hasOverlayTitleBar() && "pt-11")}
+      >
         {isSettings ? (
           <Link
             to="/projects"
