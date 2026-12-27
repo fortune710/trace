@@ -74,7 +74,10 @@ function HistoryButtons() {
         disabled={!canGoBack}
         onClick={goBack}
       >
-        <HugeiconsIcon icon={ArrowLeft01Icon} strokeWidth={2} />
+        <HugeiconsIcon
+          icon={ArrowLeft01Icon}
+          strokeWidth={2}
+        />
       </Button>
       <Button
         type="button"
@@ -85,7 +88,10 @@ function HistoryButtons() {
         disabled={!canGoForward}
         onClick={goForward}
       >
-        <HugeiconsIcon icon={ArrowRight01Icon} strokeWidth={2} />
+        <HugeiconsIcon
+          icon={ArrowRight01Icon}
+          strokeWidth={2}
+        />
       </Button>
     </div>
   )
@@ -113,5 +119,9 @@ function OverlayTitleBar() {
  * the history is remembered from page to page.
  */
 export function DesktopTitleBar() {
-  return hasOverlayTitleBar() ? <OverlayTitleBar /> : null
+  if (!hasOverlayTitleBar()) {
+    return null
+  }
+
+  return <OverlayTitleBar />
 }

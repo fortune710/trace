@@ -53,7 +53,9 @@ function ProjectsPage() {
 }
 
 function AgentsPage() {
-  return <h1>Agents</h1>
+  return (
+    <h1>Agents</h1>
+  )
 }
 
 function renderTitleBar(cache: DesktopCache | null = null) {
@@ -62,8 +64,14 @@ function renderTitleBar(cache: DesktopCache | null = null) {
       <BrowserRouter>
         <DesktopTitleBar />
         <Routes>
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/agents" element={<AgentsPage />} />
+          <Route
+            path="/projects"
+            element={<ProjectsPage />}
+          />
+          <Route
+            path="/agents"
+            element={<AgentsPage />}
+          />
         </Routes>
       </BrowserRouter>
     </DesktopCacheContext>,

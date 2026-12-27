@@ -78,7 +78,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const isSidebarOpen = useSidebarOpen()
 
   return (
-    <SidebarProvider open={isSidebarOpen} onOpenChange={setSidebarOpen}>
+    <SidebarProvider
+      open={isSidebarOpen}
+      onOpenChange={setSidebarOpen}
+    >
       <ShellContent>{children}</ShellContent>
     </SidebarProvider>
   )
