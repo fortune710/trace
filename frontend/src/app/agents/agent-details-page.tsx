@@ -8,6 +8,9 @@ import { AgentDetailsPageSkeleton } from "@/components/agents/agent-details-page
 import { AgentSkillsPanel } from "@/components/agents/agent-skills-panel"
 import { AgentTabHeading } from "@/components/agents/agent-tab-heading"
 import { AvatarEditorDialog } from "@/components/agents/avatar-editor/avatar-editor-dialog"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { isGone } from "@/components/errors/request-errors"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { ProviderLogo } from "@/components/agents/provider-logo"
 import { AppShell } from "@/components/layout/app-shell"
 import {
@@ -379,6 +382,31 @@ export function AgentDetailsPage() {
   }
 
   const disabled = agent.data?.disabled_at !== null
+  const failed = agent.isError && (!agent.data || isGone(agent.error))
+  useRefreshErrorToast(
+    agent.isError && !failed,
+    "Couldn't refresh this agent",
+    () => void agent.refetch(),
+  )
+
+  if (failed) {
+    return (
+      <AppShell>
+        <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
+          <RequestErrorState
+            error={agent.error}
+            title="Couldn't load this agent"
+            notFound={{
+              title: "Agent not found",
+              backTo: "/agents",
+              backLabel: "Back to agents",
+            }}
+            onRetry={() => void agent.refetch()}
+          />
+        </section>
+      </AppShell>
+    )
+  }
 
   return (
     <AppShell>
@@ -399,17 +427,6 @@ export function AgentDetailsPage() {
 
         {agent.isLoading ? (
           <AgentDetailsPageSkeleton />
-        ) : null}
-
-        {agent.isError ? (
-          <div className="mt-6 grid justify-items-start gap-3">
-            <p className="text-sm text-muted-foreground">
-              We could not load this agent.
-            </p>
-            <Button type="button" variant="outline" onClick={() => void agent.refetch()}>
-              Try again
-            </Button>
-          </div>
         ) : null}
 
         {agent.data ? (

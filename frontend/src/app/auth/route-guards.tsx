@@ -2,9 +2,20 @@ import { Navigate, Outlet, useLocation } from "react-router-dom"
 
 import { rememberReturnTo } from "@/app/auth/return-to"
 import { AuthLoading } from "@/components/auth/layout"
+import { CrashState } from "@/components/errors/crash-state"
+import { ErrorBoundary } from "@/components/errors/error-boundary"
+import { AppShell } from "@/components/layout/app-shell"
 import { useSessionBoundary } from "@/components/auth/session-boundary-context"
 import { NotificationStream } from "@/hooks/use-notifications"
 import { useSession } from "@/hooks/use-session"
+
+const pageCrash = (
+  <AppShell>
+    <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
+      <CrashState onReload={() => window.location.reload()} />
+    </section>
+  </AppShell>
+)
 
 export function AuthenticatedOnly() {
   const session = useSession()
@@ -23,7 +34,12 @@ export function AuthenticatedOnly() {
   return (
     <>
       <NotificationStream />
-      <Outlet />
+      <ErrorBoundary
+        fallback={pageCrash}
+        resetKey={location.pathname}
+      >
+        <Outlet />
+      </ErrorBoundary>
     </>
   )
 }

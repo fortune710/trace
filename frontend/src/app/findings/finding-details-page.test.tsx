@@ -108,6 +108,7 @@ describe("FindingDetailsPage", () => {
       isLoading: false,
       isError: false,
       isNoPrompt: false,
+      error: null,
       refetch: vi.fn(),
     });
   });

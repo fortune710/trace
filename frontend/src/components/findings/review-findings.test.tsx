@@ -195,7 +195,7 @@ describe("ReviewFindings", () => {
 
     renderFindings()
 
-    expect(screen.getByText("We could not load these findings.")).toBeTruthy()
+    expect(screen.getByText("Couldn't load these findings")).toBeTruthy()
     fireEvent.click(screen.getByRole("button", { name: "Try again" }))
     expect(refetch).toHaveBeenCalledTimes(1)
   })

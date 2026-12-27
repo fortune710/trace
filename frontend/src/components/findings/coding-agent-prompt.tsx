@@ -2,6 +2,9 @@ import { useRef, useState } from "react"
 import { Copy01Icon } from "@hugeicons/core-free-icons"
 import { HugeiconsIcon } from "@hugeicons/react"
 
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { isGone } from "@/components/errors/request-errors"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { Button } from "@/components/ui/button"
 import {
   Empty,
@@ -35,6 +38,13 @@ function PromptSkeleton() {
 
 export function CodingAgentPrompt({ findingId }: { findingId: string }) {
   const prompt = useFindingRemediationPrompt(findingId)
+  const failed =
+    prompt.isError && (!prompt.prompt || isGone(prompt.error))
+  useRefreshErrorToast(
+    prompt.isError && !failed,
+    "Couldn't refresh the coding-agent prompt",
+    () => void prompt.refetch(),
+  )
   const promptPanel = useRef<HTMLPreElement>(null)
   const [manualCopyRequired, setManualCopyRequired] = useState(false)
 
@@ -89,20 +99,15 @@ export function CodingAgentPrompt({ findingId }: { findingId: string }) {
     )
   }
 
-  if (prompt.isError) {
+  if (failed) {
     return (
-      <section className="mt-6 grid justify-items-start gap-3">
-        <p className="text-sm text-muted-foreground">
-          We could not load the coding-agent prompt.
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void prompt.refetch()}
-        >
-          Try again
-        </Button>
-      </section>
+      <RequestErrorState
+        size="section"
+        className="mt-6"
+        error={prompt.error}
+        title="Couldn't load the coding-agent prompt"
+        onRetry={() => void prompt.refetch()}
+      />
     )
   }
 

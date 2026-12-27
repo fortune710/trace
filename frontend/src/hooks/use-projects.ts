@@ -102,7 +102,23 @@ export function useProject(projectId: string | undefined) {
     retry: false,
   })
 
-  return runtime.isTauri ? desktopQuery : webQuery
+  if (!runtime.isTauri) return webQuery
+
+  // A cache that could not be brought up to date cannot say a project is gone.
+  if (desktopQuery.data === null && sync.error) {
+    return {
+      ...desktopQuery,
+      data: undefined,
+      error: sync.error,
+      isError: true,
+      refetch: async () => {
+        await sync.syncNow()
+        return desktopQuery.refetch()
+      },
+    }
+  }
+
+  return desktopQuery
 }
 
 export function useCreateProject() {

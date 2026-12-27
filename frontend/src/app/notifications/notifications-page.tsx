@@ -2,6 +2,8 @@ import { useEffect, useRef } from "react"
 import { Link } from "react-router-dom"
 
 import { AppShell } from "@/components/layout/app-shell"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { NotificationsPageSkeleton } from "@/components/notifications/notifications-page-skeleton"
 import { Button } from "@/components/ui/button"
 import {
@@ -97,6 +99,13 @@ export function NotificationsPage() {
     hasNextPage,
     isFetchingNextPage,
   } = notifications
+  const failed =
+    notifications.isError && notifications.notifications.length === 0
+  useRefreshErrorToast(
+    notifications.isError && !failed,
+    "Couldn't refresh notifications",
+    () => void notifications.refetch(),
+  )
 
   useEffect(() => {
     const loadMoreElement = loadMoreRef.current
@@ -130,141 +139,142 @@ export function NotificationsPage() {
   return (
     <AppShell>
       <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-medium tracking-tight">
-              Notifications
-            </h1>
-            <p className="mt-1 text-sm text-muted-foreground">
-              {notifications.unreadCount
-                ? `${notifications.unreadCount} unread`
-                : "You are all caught up."}
-            </p>
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={!notifications.unreadCount || markAllRead.isPending}
-            onClick={() => markAllRead.mutate()}
-          >
-            Mark all read
-          </Button>
-        </div>
-        <div className="mt-8 space-y-6">
-          {notifications.isLoading ? <NotificationsPageSkeleton /> : null}
-          {notifications.isError ? (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void notifications.refetch()}
-            >
-              Try again
-            </Button>
-          ) : null}
-          {!notifications.isLoading &&
-          !notifications.isError &&
-          notifications.notifications.length === 0 ? (
-            <p className="rounded-lg border p-6 text-sm text-muted-foreground">
-              No notifications yet.
-            </p>
-          ) : null}
-          {dateGroups.map((group) => (
-            <section
-              key={group.key}
-              aria-labelledby={`notifications-${group.key}`}
-            >
-              <h2
-                id={`notifications-${group.key}`}
-                className="mb-3 text-sm font-medium text-muted-foreground"
-              >
-                {group.date}
-              </h2>
-              <div className="space-y-3">
-                {group.notifications.map((notification) => (
-                  <article
-                    key={notification.id}
-                    aria-label={`${notification.read_at ? "Read" : "Unread"} ${formatCategory(notification.category)} notification: ${notification.title}`}
-                    className={`rounded-lg border p-4 ${
-                      notification.read_at
-                        ? "bg-card"
-                        : "border-primary/30 bg-primary/5"
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-                          {formatCategory(notification.category)}
-                        </p>
-                        <p className="text-sm font-medium">
-                          {notification.title}
-                        </p>
-                        <p className="mt-1 text-sm text-muted-foreground">
-                          {notification.body}
-                        </p>
-                        <time
-                          className="mt-2 block text-xs text-muted-foreground"
-                          dateTime={notification.created_at}
-                        >
-                          {formatTimestamp(notification.created_at)}
-                        </time>
-                      </div>
-                      {!notification.read_at ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={markRead.isPending}
-                          onClick={() => markRead.mutate(notification.id)}
-                        >
-                          Mark read
-                        </Button>
-                      ) : null}
-                    </div>
-                    {isSafeActionPath(notification.action_path) ? (
-                      <Link
-                        to={notification.action_path}
-                        className="mt-3 inline-block text-sm text-primary hover:underline"
-                        onClick={() =>
-                          trackEvent("notification_opened", {
-                            notification_id: notification.id,
-                          })
-                        }
-                      >
-                        View
-                      </Link>
-                    ) : isSafePullRequestUrl(notification) ? (
-                      <a
-                        href={notification.action_path}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="mt-3 inline-block text-sm text-primary hover:underline"
-                        onClick={() =>
-                          trackEvent("notification_opened", {
-                            notification_id: notification.id,
-                          })
-                        }
-                      >
-                        View
-                      </a>
-                    ) : null}
-                  </article>
-                ))}
+        {failed ? (
+          <RequestErrorState
+            error={notifications.error}
+            title="Couldn't load your notifications"
+            onRetry={() => void notifications.refetch()}
+          />
+        ) : (
+          <>
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <h1 className="text-xl font-medium tracking-tight">
+                  Notifications
+                </h1>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {notifications.unreadCount
+                    ? `${notifications.unreadCount} unread`
+                    : "You are all caught up."}
+                </p>
               </div>
-            </section>
-          ))}
-          {hasNextPage ? (
-            <div
-              ref={loadMoreRef}
-              role="status"
-              aria-live="polite"
-              className="py-3 text-center text-sm text-muted-foreground"
-            >
-              {isFetchingNextPage
-                ? "Loading more notifications…"
-                : "Scroll to load more notifications."}
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!notifications.unreadCount || markAllRead.isPending}
+                onClick={() => markAllRead.mutate()}
+              >
+                Mark all read
+              </Button>
             </div>
-          ) : null}
-        </div>
+            <div className="mt-8 space-y-6">
+              {notifications.isLoading ? <NotificationsPageSkeleton /> : null}
+              {!notifications.isLoading &&
+              !notifications.isError &&
+              notifications.notifications.length === 0 ? (
+                <p className="rounded-lg border p-6 text-sm text-muted-foreground">
+                  No notifications yet.
+                </p>
+              ) : null}
+              {dateGroups.map((group) => (
+                <section
+                  key={group.key}
+                  aria-labelledby={`notifications-${group.key}`}
+                >
+                  <h2
+                    id={`notifications-${group.key}`}
+                    className="mb-3 text-sm font-medium text-muted-foreground"
+                  >
+                    {group.date}
+                  </h2>
+                  <div className="space-y-3">
+                    {group.notifications.map((notification) => (
+                      <article
+                        key={notification.id}
+                        aria-label={`${notification.read_at ? "Read" : "Unread"} ${formatCategory(notification.category)} notification: ${notification.title}`}
+                        className={`rounded-lg border p-4 ${
+                          notification.read_at
+                            ? "bg-card"
+                            : "border-primary/30 bg-primary/5"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                              {formatCategory(notification.category)}
+                            </p>
+                            <p className="text-sm font-medium">
+                              {notification.title}
+                            </p>
+                            <p className="mt-1 text-sm text-muted-foreground">
+                              {notification.body}
+                            </p>
+                            <time
+                              className="mt-2 block text-xs text-muted-foreground"
+                              dateTime={notification.created_at}
+                            >
+                              {formatTimestamp(notification.created_at)}
+                            </time>
+                          </div>
+                          {!notification.read_at ? (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              disabled={markRead.isPending}
+                              onClick={() => markRead.mutate(notification.id)}
+                            >
+                              Mark read
+                            </Button>
+                          ) : null}
+                        </div>
+                        {isSafeActionPath(notification.action_path) ? (
+                          <Link
+                            to={notification.action_path}
+                            className="mt-3 inline-block text-sm text-primary hover:underline"
+                            onClick={() =>
+                              trackEvent("notification_opened", {
+                                notification_id: notification.id,
+                              })
+                            }
+                          >
+                            View
+                          </Link>
+                        ) : isSafePullRequestUrl(notification) ? (
+                          <a
+                            href={notification.action_path}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="mt-3 inline-block text-sm text-primary hover:underline"
+                            onClick={() =>
+                              trackEvent("notification_opened", {
+                                notification_id: notification.id,
+                              })
+                            }
+                          >
+                            View
+                          </a>
+                        ) : null}
+                      </article>
+                    ))}
+                  </div>
+                </section>
+              ))}
+              {hasNextPage ? (
+                <div
+                  ref={loadMoreRef}
+                  role="status"
+                  aria-live="polite"
+                  className="py-3 text-center text-sm text-muted-foreground"
+                >
+                  {isFetchingNextPage
+                    ? "Loading more notifications…"
+                    : "Scroll to load more notifications."}
+                </div>
+              ) : null}
+            </div>
+          </>
+        )}
       </section>
     </AppShell>
   )

@@ -1,5 +1,8 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { RequestErrorState } from "@/components/errors/request-error-state";
+import { isGone } from "@/components/errors/request-errors";
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast";
 
 import {
   findingFilterParameterNames,
@@ -241,6 +244,22 @@ export function ReviewFindings({ review }: { review: Review }) {
   const updateStatus = useUpdateFindingStatus();
   const hasFilters = Object.values(filters).some(Boolean);
   const hasNextPage = findings.data?.next_offset != null;
+  const failed =
+    findings.isError &&
+    (!findings.data?.items.length || isGone(findings.error));
+  const dismissedFailed =
+    dismissedFindings.isError &&
+    (!dismissedFindings.data?.items.length || isGone(dismissedFindings.error));
+  useRefreshErrorToast(
+    findings.isError && !failed,
+    "Couldn't refresh findings",
+    () => void findings.refetch(),
+  );
+  useRefreshErrorToast(
+    dismissedOpen && dismissedFindings.isError && !dismissedFailed,
+    "Couldn't refresh dismissed findings",
+    () => void dismissedFindings.refetch(),
+  );
   const isEmpty =
     !findings.isLoading &&
     !findings.isError &&
@@ -437,19 +456,14 @@ export function ReviewFindings({ review }: { review: Review }) {
       </div>
 
       {findings.isLoading ? <ReviewFindingsSkeleton /> : null}
-      {findings.isError ? (
-        <div className="mt-6 grid justify-items-start gap-3">
-          <p className="text-sm text-muted-foreground">
-            We could not load these findings.
-          </p>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => void findings.refetch()}
-          >
-            Try again
-          </Button>
-        </div>
+      {failed ? (
+        <RequestErrorState
+          size="section"
+          className="mt-6"
+          error={findings.error}
+          title="Couldn't load these findings"
+          onRetry={() => void findings.refetch()}
+        />
       ) : null}
       {isEmpty ? (
         <Empty className="mt-6 min-h-56 border-white/14 bg-[#0a0a0c]">
@@ -467,7 +481,7 @@ export function ReviewFindings({ review }: { review: Review }) {
           </EmptyHeader>
         </Empty>
       ) : null}
-      {findings.data?.items.length ? (
+      {!failed && findings.data?.items.length ? (
         <div className="mt-6 grid gap-3">
           {findings.data.items.map((finding) => (
             <FindingCard
@@ -532,20 +546,14 @@ export function ReviewFindings({ review }: { review: Review }) {
             <Skeleton className="h-36 w-full" />
           </div>
         ) : null}
-        {dismissedOpen && dismissedFindings.isError ? (
-          <div className="mt-4 grid justify-items-start gap-3">
-            <p className="text-sm text-muted-foreground">
-              We could not load dismissed findings.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => void dismissedFindings.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
+        {dismissedOpen && dismissedFailed ? (
+          <RequestErrorState
+            size="section"
+            className="mt-4"
+            error={dismissedFindings.error}
+            title="Couldn't load dismissed findings"
+            onRetry={() => void dismissedFindings.refetch()}
+          />
         ) : null}
         {dismissedOpen &&
         !dismissedFindings.isLoading &&
@@ -555,7 +563,7 @@ export function ReviewFindings({ review }: { review: Review }) {
             No dismissed findings.
           </p>
         ) : null}
-        {dismissedOpen && dismissedFindings.data?.items.length ? (
+        {dismissedOpen && !dismissedFailed && dismissedFindings.data?.items.length ? (
           <div className="mt-4 grid gap-3">
             {dismissedFindings.data.items.map((finding) => (
               <FindingCard

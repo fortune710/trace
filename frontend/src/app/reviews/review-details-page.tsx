@@ -4,6 +4,9 @@ import { trackEvent } from "@/lib/analytics"
 import { useTrackEntityOpened } from "@/hooks/use-track-entity-opened"
 
 import { ReviewFindings } from "@/components/findings/review-findings"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { isGone } from "@/components/errors/request-errors"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { AppShell } from "@/components/layout/app-shell"
 import { ReviewDetailsPageSkeleton } from "@/components/reviews/review-details-page-skeleton"
 import {
@@ -86,6 +89,32 @@ export function ReviewDetailsPage() {
     })
   })
 
+  const failed = review.isError && (!review.data || isGone(review.error))
+  useRefreshErrorToast(
+    review.isError && !failed,
+    "Couldn't refresh this review",
+    () => void review.refetch(),
+  )
+
+  if (failed) {
+    return (
+      <AppShell>
+        <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
+          <RequestErrorState
+            error={review.error}
+            title="Couldn't load this review"
+            notFound={{
+              title: "Review not found",
+              backTo: "/projects",
+              backLabel: "Back to projects",
+            }}
+            onRetry={() => void review.refetch()}
+          />
+        </section>
+      </AppShell>
+    )
+  }
+
   return (
     <AppShell>
       <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
@@ -116,21 +145,6 @@ export function ReviewDetailsPage() {
         {review.isLoading ? (
           <ReviewDetailsPageSkeleton />
         ) : null}
-        {review.isError ? (
-          <div className="mt-6 grid justify-items-start gap-3">
-            <p className="text-sm text-muted-foreground">
-              We could not load this review.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void review.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        ) : null}
-
         {review.data ? (
           <div className="mt-6">
             <div className="flex flex-wrap items-start justify-between gap-4">

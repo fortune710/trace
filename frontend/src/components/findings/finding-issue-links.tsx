@@ -1,6 +1,8 @@
 import { IssueProviderLogo } from "@/components/issue-tracking/issue-provider-logo"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { isGone } from "@/components/errors/request-errors"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { issueProviderLabel } from "@/components/issue-tracking/issue-provider"
-import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useFindingIssueLinks } from "@/hooks/use-issue-tracking"
 import type { IssueLinkState } from "@/lib/api"
@@ -13,21 +15,27 @@ const stateLabel: Record<IssueLinkState, string> = {
 
 export function FindingIssueLinks({ findingId }: { findingId: string }) {
   const links = useFindingIssueLinks(findingId)
+  const failed =
+    links.isError && (!links.data?.length || isGone(links.error))
+  useRefreshErrorToast(
+    links.isError && !failed,
+    "Couldn't refresh linked issues",
+    () => void links.refetch(),
+  )
 
   if (links.isLoading) {
     return <Skeleton className="mt-6 h-20 w-full" />
   }
 
-  if (links.isError) {
+  if (failed) {
     return (
-      <section className="mt-6 grid justify-items-start gap-3">
-        <p className="text-sm text-muted-foreground">
-          We could not load linked issues.
-        </p>
-        <Button type="button" variant="outline" onClick={() => void links.refetch()}>
-          Try again
-        </Button>
-      </section>
+      <RequestErrorState
+        size="section"
+        className="mt-6"
+        error={links.error}
+        title="Couldn't load linked issues"
+        onRetry={() => void links.refetch()}
+      />
     )
   }
 
