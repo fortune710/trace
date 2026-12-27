@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { AppShell } from "@/components/layout/app-shell"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { setSidebarOpen } from "@/hooks/use-sidebar-open"
 
 const analytics = vi.hoisted(() => ({
   trackEvent: vi.fn(),
@@ -41,19 +42,28 @@ function searchDialog() {
   return screen.queryByRole("dialog", { name: "Search Trace" })
 }
 
+function sidebarState() {
+  return document
+    .querySelector('[data-slot="sidebar"]')
+    ?.getAttribute("data-state")
+}
+
+beforeEach(() => {
+  window.matchMedia = vi.fn().mockImplementation(() => ({
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }))
+})
+
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  setSidebarOpen(true)
+  localStorage.clear()
+  analytics.trackEvent.mockClear()
+})
+
 describe("AppShell search", () => {
-  beforeEach(() => {
-    window.matchMedia = vi.fn().mockImplementation(() => ({
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-    }))
-  })
-
-  afterEach(() => {
-    cleanup()
-    analytics.trackEvent.mockClear()
-  })
-
   it("tracks where search was opened from, but not closing it", async () => {
     const user = renderShell()
 
@@ -118,5 +128,49 @@ describe("AppShell search", () => {
       expect(screen.queryByRole("dialog", { name: "Sidebar" })).toBeNull(),
     )
     expect(searchDialog()).toBeTruthy()
+  })
+})
+
+describe("AppShell sidebar", () => {
+  it("starts expanded", () => {
+    renderShell()
+
+    expect(sidebarState()).toBe("expanded")
+  })
+
+  it("stays collapsed on the next page", async () => {
+    // Each page mounts a shell of its own.
+    const user = renderShell()
+    await user.keyboard("{Meta>}b{/Meta}")
+    expect(sidebarState()).toBe("collapsed")
+    cleanup()
+
+    renderShell()
+
+    expect(sidebarState()).toBe("collapsed")
+  })
+
+  it("still opens and toggles when the browser blocks storage", async () => {
+    const blocked = () => {
+      throw new DOMException("Storage is blocked", "SecurityError")
+    }
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(blocked)
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(blocked)
+    const user = renderShell()
+
+    await user.keyboard("{Meta>}b{/Meta}")
+
+    expect(sidebarState()).toBe("collapsed")
+  })
+
+  it("still toggles when the browser has no room to store the choice", async () => {
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("Storage is full", "QuotaExceededError")
+    })
+    const user = renderShell()
+
+    await user.keyboard("{Meta>}b{/Meta}")
+
+    expect(sidebarState()).toBe("collapsed")
   })
 })

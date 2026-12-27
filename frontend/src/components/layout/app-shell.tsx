@@ -8,6 +8,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar"
+import { setSidebarOpen, useSidebarOpen } from "@/hooks/use-sidebar-open"
 import { useShortcut } from "@/hooks/use-shortcut"
 import { trackEvent } from "@/lib/analytics"
 
@@ -54,8 +55,10 @@ function ShellContent({ children }: { children: ReactNode }) {
 }
 
 export function AppShell({ children }: { children: ReactNode }) {
+  const isSidebarOpen = useSidebarOpen()
+
   return (
-    <SidebarProvider>
+    <SidebarProvider open={isSidebarOpen} onOpenChange={setSidebarOpen}>
       <ShellContent>{children}</ShellContent>
     </SidebarProvider>
   )
