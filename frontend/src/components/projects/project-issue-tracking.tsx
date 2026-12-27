@@ -80,6 +80,7 @@ export function ProjectIssueTracking({ project }: { project: Project }) {
   const failed = details.isError && !details.data
   useRefreshErrorToast(
     details.isError && !failed,
+    details.errorUpdateCount,
     "Couldn't refresh issue-tracker settings",
     () => void details.refetch(),
   )

@@ -154,6 +154,7 @@ export function ApiKeysPage() {
   const failed = credentials.isError && !credentials.data
   useRefreshErrorToast(
     credentials.isError && !failed,
+    credentials.errorUpdateCount,
     "Couldn't refresh your saved API keys",
     () => void credentials.refetch(),
   )

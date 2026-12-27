@@ -42,6 +42,7 @@ export function CodingAgentPrompt({ findingId }: { findingId: string }) {
     prompt.isError && (!prompt.prompt || isGone(prompt.error))
   useRefreshErrorToast(
     prompt.isError && !failed,
+    prompt.errorUpdateCount,
     "Couldn't refresh the coding-agent prompt",
     () => void prompt.refetch(),
   )

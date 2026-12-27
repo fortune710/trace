@@ -110,7 +110,10 @@ export function useProject(projectId: string | undefined) {
       ...desktopQuery,
       data: undefined,
       error: sync.error,
+      status: "error" as const,
       isError: true,
+      isSuccess: false,
+      isLoadingError: true,
       refetch: async () => {
         await sync.syncNow()
         return desktopQuery.refetch()

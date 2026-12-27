@@ -9,6 +9,8 @@ import { toast } from "@/components/ui/toast"
  */
 export function useRefreshErrorToast(
   failed: boolean,
+  // A failed retry leaves `failed` true, so the count is what says it failed again.
+  failureCount: number,
   title: string,
   onRetry: () => void,
 ) {
@@ -33,5 +35,5 @@ export function useRefreshErrorToast(
     })
 
     return () => toast.close(id)
-  }, [failed, title])
+  }, [failed, failureCount, title])
 }

@@ -252,11 +252,13 @@ export function ReviewFindings({ review }: { review: Review }) {
     (!dismissedFindings.data?.items.length || isGone(dismissedFindings.error));
   useRefreshErrorToast(
     findings.isError && !failed,
+    findings.errorUpdateCount,
     "Couldn't refresh findings",
     () => void findings.refetch(),
   );
   useRefreshErrorToast(
     dismissedOpen && dismissedFindings.isError && !dismissedFailed,
+    dismissedFindings.errorUpdateCount,
     "Couldn't refresh dismissed findings",
     () => void dismissedFindings.refetch(),
   );

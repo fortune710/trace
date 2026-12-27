@@ -17,10 +17,21 @@ import { useShortcut } from "@/hooks/use-shortcut"
 export function ProjectsPage() {
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [page, setPage] = useState(1)
-  const { projects, hasNextPage, isError, isFetching, isLoading, error, refetch } = useProjects(page)
-  const failed = isError && projects.length === 0
+  const {
+    data,
+    projects,
+    hasNextPage,
+    isError,
+    isFetching,
+    isLoading,
+    error,
+    errorUpdateCount,
+    refetch,
+  } = useProjects(page)
+  const failed = isError && !data
   useRefreshErrorToast(
     isError && !failed,
+    errorUpdateCount,
     "Couldn't refresh your projects",
     () => void refetch(),
   )

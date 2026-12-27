@@ -80,6 +80,7 @@ function ProjectReviews({ project }: { project: Project }) {
     (!reviews.data?.items.length || isGone(reviews.error))
   useRefreshErrorToast(
     reviews.isError && !failed,
+    reviews.errorUpdateCount,
     "Couldn't refresh reviews",
     () => void reviews.refetch(),
   )
@@ -191,6 +192,7 @@ function ProjectFindings({ project }: { project: Project }) {
     (!reviews.data?.items.length || isGone(reviews.error))
   useRefreshErrorToast(
     reviews.isError && !failed,
+    reviews.errorUpdateCount,
     "Couldn't refresh reviews",
     () => void reviews.refetch(),
   )
@@ -284,6 +286,7 @@ export function ProjectDetailsPage() {
     project.isError && (!project.data || isGone(project.error))
   useRefreshErrorToast(
     project.isError && !failed,
+    project.errorUpdateCount,
     "Couldn't refresh this project",
     () => void project.refetch(),
   )

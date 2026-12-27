@@ -86,7 +86,7 @@ describe("RequestErrorState", () => {
     )
 
     expect(screen.getByRole("heading", { name: "Agent not found" })).toBeTruthy()
-    expect(screen.getByRole("button", { name: "Back to agents" }).getAttribute("href")).toBe("/agents")
+    expect(screen.getByRole("link", { name: "Back to agents" }).getAttribute("href")).toBe("/agents")
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
   })
 })

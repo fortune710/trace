@@ -124,6 +124,8 @@ describe("useProject in the desktop app", () => {
 
     await waitFor(() => expect(result.current.isError).toBe(true))
     expect(result.current.error).toBe(error)
+    expect(result.current.status).toBe("error")
+    expect(result.current.isSuccess).toBe(false)
     expect(result.current.data).toBeUndefined()
 
     await act(async () => {

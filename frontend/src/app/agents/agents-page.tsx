@@ -17,9 +17,10 @@ export function AgentsPage() {
   const agents = useAgents(page)
   const catalog = useAgentModelCatalog()
   const credentials = useProviderCredentials()
-  const failed = agents.isError && agents.agents.length === 0
+  const failed = agents.isError && !agents.data
   useRefreshErrorToast(
     agents.isError && !failed,
+    agents.errorUpdateCount,
     "Couldn't refresh your agents",
     () => void agents.refetch(),
   )

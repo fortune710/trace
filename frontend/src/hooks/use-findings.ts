@@ -414,6 +414,7 @@ export function useFindingRemediationPrompt(findingId: string | undefined) {
       remediations.isLoading || (Boolean(remediationId) && prompt.isLoading),
     isError,
     error: remediations.error ?? prompt.error,
+    errorUpdateCount: remediations.errorUpdateCount + prompt.errorUpdateCount,
     isNoPrompt: noPrompt,
     refetch: async () => {
       await remediations.refetch()

@@ -92,6 +92,7 @@ export function ReviewDetailsPage() {
   const failed = review.isError && (!review.data || isGone(review.error))
   useRefreshErrorToast(
     review.isError && !failed,
+    review.errorUpdateCount,
     "Couldn't refresh this review",
     () => void review.refetch(),
   )

@@ -37,6 +37,7 @@ describe("CodingAgentPrompt", () => {
       isError: false,
       isNoPrompt: false,
       error: null,
+      errorUpdateCount: 0,
       refetch: vi.fn(),
     })
   })
@@ -100,6 +101,7 @@ describe("CodingAgentPrompt", () => {
       isError: false,
       isNoPrompt: true,
       error: null,
+      errorUpdateCount: 0,
       refetch: vi.fn(),
     })
 
@@ -117,6 +119,7 @@ describe("CodingAgentPrompt", () => {
       isError: true,
       isNoPrompt: false,
       error: null,
+      errorUpdateCount: 0,
       refetch,
     })
     const user = userEvent.setup()

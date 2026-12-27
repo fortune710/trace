@@ -99,10 +99,10 @@ export function NotificationsPage() {
     hasNextPage,
     isFetchingNextPage,
   } = notifications
-  const failed =
-    notifications.isError && notifications.notifications.length === 0
+  const failed = notifications.isError && !notifications.data
   useRefreshErrorToast(
     notifications.isError && !failed,
+    notifications.errorUpdateCount,
     "Couldn't refresh notifications",
     () => void notifications.refetch(),
   )
@@ -170,7 +170,6 @@ export function NotificationsPage() {
             <div className="mt-8 space-y-6">
               {notifications.isLoading ? <NotificationsPageSkeleton /> : null}
               {!notifications.isLoading &&
-              !notifications.isError &&
               notifications.notifications.length === 0 ? (
                 <p className="rounded-lg border p-6 text-sm text-muted-foreground">
                   No notifications yet.

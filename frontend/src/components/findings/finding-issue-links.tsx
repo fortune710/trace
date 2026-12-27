@@ -19,6 +19,7 @@ export function FindingIssueLinks({ findingId }: { findingId: string }) {
     links.isError && (!links.data?.length || isGone(links.error))
   useRefreshErrorToast(
     links.isError && !failed,
+    links.errorUpdateCount,
     "Couldn't refresh linked issues",
     () => void links.refetch(),
   )

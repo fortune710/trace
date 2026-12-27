@@ -385,6 +385,7 @@ export function AgentDetailsPage() {
   const failed = agent.isError && (!agent.data || isGone(agent.error))
   useRefreshErrorToast(
     agent.isError && !failed,
+    agent.errorUpdateCount,
     "Couldn't refresh this agent",
     () => void agent.refetch(),
   )

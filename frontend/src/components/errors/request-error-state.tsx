@@ -2,7 +2,8 @@ import { Link } from "react-router-dom"
 
 import { ErrorState, type ErrorStateProps } from "@/components/errors/error-state"
 import { isGone, requestErrorDescription } from "@/components/errors/request-errors"
-import { Button } from "@/components/ui/button"
+import { buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 
 type RequestErrorStateProps = Pick<ErrorStateProps, "title" | "size" | "className"> & {
   error: unknown
@@ -34,13 +35,12 @@ export function RequestErrorState({
         title={notFound.title}
         description="It may have been deleted, or you may not have access to it."
         action={
-          <Button
-            variant="outline"
-            nativeButton={false}
-            render={<Link to={notFound.backTo} />}
+          <Link
+            to={notFound.backTo}
+            className={cn(buttonVariants({ variant: "outline" }))}
           >
             {notFound.backLabel}
-          </Button>
+          </Link>
         }
       />
     )

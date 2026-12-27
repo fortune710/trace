@@ -99,6 +99,7 @@ export function FindingDetailsPage() {
     finding.isError && (!finding.data || isGone(finding.error));
   useRefreshErrorToast(
     finding.isError && !failed,
+    finding.errorUpdateCount,
     "Couldn't refresh this finding",
     () => void finding.refetch(),
   );
