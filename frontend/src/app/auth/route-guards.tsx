@@ -1,9 +1,10 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Navigate, Outlet, useLocation } from "react-router-dom"
 
 import { rememberReturnTo } from "@/app/auth/return-to"
 import { AuthLoading } from "@/components/auth/layout"
 import { CrashState } from "@/components/errors/crash-state"
+import { ErrorState } from "@/components/errors/error-state"
 import { ErrorBoundary } from "@/components/errors/error-boundary"
 import { AppShell } from "@/components/layout/app-shell"
 import { useSessionBoundary } from "@/components/auth/session-boundary-context"
@@ -13,6 +14,9 @@ import {
 } from "@/hooks/use-cache-account"
 import { NotificationStream } from "@/hooks/use-notifications"
 import { useSession } from "@/hooks/use-session"
+
+// Long enough for a slow disk, short enough not to leave a spinner for good.
+const CACHE_WAIT_MILLISECONDS = 5000
 
 const pageCrash = (
   <AppShell>
@@ -34,6 +38,17 @@ export function AuthenticatedOnly() {
   const awaitingCache =
     session.data === undefined && accountId === undefined && isCacheLoading
 
+  const [isCacheOverdue, setIsCacheOverdue] = useState(false)
+  useEffect(() => {
+    if (!awaitingCache) return
+
+    const timer = setTimeout(
+      () => setIsCacheOverdue(true),
+      CACHE_WAIT_MILLISECONDS,
+    )
+    return () => clearTimeout(timer)
+  }, [awaitingCache])
+
   // Pages are rebuilt for a different account, so that none of the last one's
   // rows stay up. They stay as they are when a session merely ends.
   const [pageAccountId, setPageAccountId] = useState(accountId)
@@ -41,8 +56,24 @@ export function AuthenticatedOnly() {
     setPageAccountId(accountId)
   }
 
-  if ((session.isPending && !showingCache) || awaitingCache) {
+  if (session.isPending && !showingCache) {
     return <AuthLoading />
+  }
+
+  if (awaitingCache) {
+    if (!isCacheOverdue) {
+      return <AuthLoading />
+    }
+
+    // Still on the route, so a disk that answers late brings the page up.
+    return (
+      <ErrorState
+        className="min-h-svh px-6 md:min-h-svh"
+        title="Couldn't reach Trace"
+        description="Check your connection, then try again."
+        onRetry={() => void session.refetch()}
+      />
+    )
   }
 
   if (!session.data && !showingCache && !boundary.isSessionExpired) {

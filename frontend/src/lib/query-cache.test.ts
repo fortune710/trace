@@ -670,6 +670,36 @@ describe("removing data", () => {
     expect(store.rows("account-a")).toEqual([])
   })
 
+  it("lets nothing be stored for an account once it is signing out", async () => {
+    const { store, cache } = await saved()
+    expect(cache.canStore("account-a")).toBe(true)
+    expect(cache.canStore("account-b")).toBe(false)
+    let finish!: () => void
+    store.wipe.mockImplementationOnce(
+      () => new Promise<void>((resolve) => (finish = resolve)),
+    )
+
+    const done = cache.signOut()
+
+    expect(cache.canStore("account-a")).toBe(false)
+    await writes()
+    finish()
+    await done
+  })
+
+  it("forgets a project sync that ran while signing out", async () => {
+    const { queryClient, cache } = await saved()
+    const sync = ["desktop-project-sync", "account-a"]
+    await cache.signOut()
+    queryClient.setQueryData(sync, { status: "unavailable" })
+
+    signIn(queryClient, null)
+    await writes()
+
+    // Or signing in again would not sync.
+    expect(queryClient.getQueryData(sync)).toBeUndefined()
+  })
+
   it("writes nothing after sign-out, not even what was waiting", async () => {
     vi.useFakeTimers()
     const { queryClient, store, cache } = setUp()

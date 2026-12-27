@@ -14,25 +14,32 @@ export type FetchProjectPage = (input: { page: number; pageSize: number }) => Pr
 export class DesktopApiProjectSynchronizer implements ApiProjectSync {
   private readonly store: LocalProjectStore
   private readonly fetchPage: FetchProjectPage
+  private readonly mayStore: (accountId: string) => boolean
 
   constructor(
     store: LocalProjectStore,
     fetchPage: FetchProjectPage = projectsApi.list,
+    mayStore: (accountId: string) => boolean = () => true,
   ) {
     this.store = store
     this.fetchPage = fetchPage
+    this.mayStore = mayStore
   }
 
   async sync(accountId: string): Promise<ApiProjectSyncResult> {
     const fetchedAt = new Date().toISOString()
     const epoch = currentCacheEpoch()
-    // A sign-out or another account's sign-in must not be undone by this.
-    const isWiped = () => epoch !== currentCacheEpoch()
+    // A sign-out or another account's sign-in must not be undone by this,
+    // whether it began before this sync or during it.
+    const isWiped = () =>
+      epoch !== currentCacheEpoch() || !this.mayStore(accountId)
     const discarded: ApiProjectSyncResult = {
       projects: [],
       fetchedAt,
       status: "unavailable",
     }
+
+    if (isWiped()) return discarded
 
     try {
       const apiProjects = await this.fetchAllPages()

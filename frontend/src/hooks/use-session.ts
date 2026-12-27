@@ -10,7 +10,9 @@ import { ApiError, authApi, isUnauthenticated, type Session } from '@/lib/api'
 import { getRuntimeKind } from '@/hooks/use-runtime-environment'
 import { releaseApiRequests } from '@/lib/session-gate'
 import { DesktopCacheContext } from '@/lib/desktop-cache-context'
+import type { DesktopCache } from '@/lib/query-cache'
 import { useSessionBoundary } from '@/components/auth/session-boundary-context'
+import { toast } from '@/components/ui/toast'
 import { resetAnalytics, trackEvent } from '@/lib/analytics'
 
 export const sessionQueryKey = ['auth', 'session'] as const
@@ -98,6 +100,35 @@ export function useSession() {
   })
 }
 
+/**
+ * Removes what the desktop app saved. If the disk will not have it, says so and
+ * offers to try again.
+ */
+async function removeSavedData(
+  cache: DesktopCache,
+  isSignedOut: () => boolean,
+) {
+  try {
+    // A busy database is worth a second try.
+    await cache.signOut().catch(() => cache.signOut())
+  } catch {
+    const id = toast.add({
+      type: 'error',
+      title: 'Saved data may still be on this device',
+      description: 'Trace could not remove it.',
+      timeout: 0,
+      actionProps: {
+        children: 'Retry',
+        onClick: () => {
+          toast.close(id)
+          // Someone who has signed in since keeps their data.
+          if (isSignedOut()) void removeSavedData(cache, isSignedOut)
+        },
+      },
+    })
+  }
+}
+
 export function useLogout() {
   const queryClient = useQueryClient()
   const boundary = useSessionBoundary()
@@ -115,9 +146,13 @@ export function useLogout() {
       resetAnalytics()
       // Whether or not the server heard, nothing of this account stays here.
       // The session is cleared once the disk is clean, so that quitting on the
-      // sign-in page leaves nothing behind. A wipe that failed is tried again
-      // as the session clears.
-      await cache?.signOut().catch(() => undefined)
+      // sign-in page leaves nothing behind.
+      if (cache) {
+        await removeSavedData(
+          cache,
+          () => !queryClient.getQueryData(sessionQueryKey),
+        )
+      }
       queryClient.setQueryData(sessionQueryKey, null)
     },
   })

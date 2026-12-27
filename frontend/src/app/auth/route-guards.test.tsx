@@ -115,6 +115,7 @@ describe("AuthenticatedOnly with cached data", () => {
 
   afterEach(() => {
     cleanup()
+    vi.useRealTimers()
     sessionStorage.clear()
   })
 
@@ -174,6 +175,24 @@ describe("AuthenticatedOnly with cached data", () => {
 
     await waitFor(() => expect(screen.getByText("sign-in page")).toBeTruthy())
     expect(sessionStorage.getItem("trace.auth.return_to")).toBeNull()
+  })
+
+  it("offers a retry rather than waiting for good on a disk that never answers", async () => {
+    vi.useFakeTimers()
+    check.mockRejectedValue(new TypeError("offline"))
+    const loading = fakeCache(undefined, true)
+    renderGuard(undefined, loading.cache)
+    await act(() => vi.advanceTimersByTimeAsync(10_000))
+    const checks = check.mock.calls.length
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }))
+    await act(() => vi.advanceTimersByTimeAsync(100))
+
+    expect(check.mock.calls.length).toBeGreaterThan(checks)
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy()
+    // The disk answering at last still shows the page.
+    loading.finishLoading("account-a")
+    expect(screen.getByText("protected page")).toBeTruthy()
   })
 
   it("shows the page when a slow load finishes during the check", () => {

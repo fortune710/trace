@@ -6,6 +6,7 @@ import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { useLogout, useSession } from "@/hooks/use-session"
+import { toast } from "@/components/ui/toast"
 import { authApi } from "@/lib/api"
 import { DesktopCacheContext } from "@/lib/desktop-cache-context"
 import { clearDesktopCsrfToken } from "@/lib/desktop-auth-state"
@@ -217,12 +218,65 @@ describe("desktop logout", () => {
     expect(client.getQueryData(["auth", "session"])).toBeNull()
   })
 
-  it("still signs out when the disk cannot be cleaned", async () => {
+  it("is not finished until a second try has cleaned the disk", async () => {
     vi.spyOn(authApi, "logout").mockResolvedValue(undefined)
+    const notice = vi.spyOn(toast, "add")
+    let finish!: () => void
+    const signOut = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockImplementation(
+        () => new Promise<void>((resolve) => (finish = resolve)),
+      )
 
-    const { client, settled } = logOut(() => Promise.reject(new Error("busy")))
+    const { client, settled } = logOut(signOut)
+    await waitFor(() => expect(signOut).toHaveBeenCalledTimes(2))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect(settled).not.toHaveBeenCalled()
+    expect(client.getQueryData(["auth", "session"])).toEqual(session)
+    finish()
+    await waitFor(() => expect(settled).toHaveBeenCalled())
+    expect(notice).not.toHaveBeenCalled()
+  })
+
+  it("signs out, and says the data may remain, when the disk cannot be cleaned", async () => {
+    vi.spyOn(authApi, "logout").mockResolvedValue(undefined)
+    const notice = vi.spyOn(toast, "add")
+    const signOut = vi.fn(() => Promise.reject(new Error("busy")))
+
+    const { client, settled } = logOut(signOut)
 
     await waitFor(() => expect(settled).toHaveBeenCalled())
+    expect(signOut).toHaveBeenCalledTimes(2)
+    expect(notice).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "error",
+        title: "Saved data may still be on this device",
+        // It stays until dismissed.
+        timeout: 0,
+      }),
+    )
     expect(client.getQueryData(["auth", "session"])).toBeNull()
+  })
+
+  it("offers to try again, but not once someone has signed in", async () => {
+    vi.spyOn(authApi, "logout").mockResolvedValue(undefined)
+    const notice = vi.spyOn(toast, "add")
+    const signOut = vi.fn(() => Promise.reject(new Error("busy")))
+
+    const { client, settled } = logOut(signOut)
+    await waitFor(() => expect(settled).toHaveBeenCalled())
+    const retry = () =>
+      notice.mock.calls[0][0].actionProps!.onClick!({} as never)
+
+    retry()
+    // A retry that fails too says so again.
+    await waitFor(() => expect(notice).toHaveBeenCalledTimes(2))
+    expect(signOut).toHaveBeenCalledTimes(4)
+
+    client.setQueryData(["auth", "session"], session)
+    retry()
+    expect(signOut).toHaveBeenCalledTimes(4)
   })
 })

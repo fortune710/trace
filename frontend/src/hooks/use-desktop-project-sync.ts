@@ -12,14 +12,21 @@ import { useSession } from "@/hooks/use-session"
 export const desktopProjectSyncQueryKey = ["desktop-project-sync"] as const
 const inFlightSyncs = new Map<string, ReturnType<DesktopApiProjectSynchronizer["sync"]>>()
 
-function syncAccount(accountId: string) {
+function syncAccount(
+  accountId: string,
+  mayStore: (accountId: string) => boolean,
+) {
   // A sync from before a wipe is discarded, so it is not one to join.
   const key = `${currentCacheEpoch()}:${accountId}`
   const current = inFlightSyncs.get(key)
   if (current) return current
 
   const sync = getLocalProjectsDatabase()
-    .then((database) => new DesktopApiProjectSynchronizer(database).sync(accountId))
+    .then((database) =>
+      new DesktopApiProjectSynchronizer(database, undefined, mayStore).sync(
+        accountId,
+      ),
+    )
     .finally(() => {
       inFlightSyncs.delete(key)
     })
@@ -37,7 +44,10 @@ export function useDesktopProjectSync() {
   const query = useQuery({
     queryKey,
     queryFn: async () => {
-      const result = await syncAccount(accountId!)
+      const result = await syncAccount(
+        accountId!,
+        (id) => cache?.canStore(id) ?? true,
+      )
       if (result.status === "fresh") {
         cache?.markProjectsSynced(accountId!)
       }

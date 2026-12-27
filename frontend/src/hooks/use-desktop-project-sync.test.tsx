@@ -90,6 +90,7 @@ const syncedBefore = {
   hasSyncedProjects: () => true,
   markProjectsSynced: vi.fn(),
   subscribe: () => () => undefined,
+  canStore: () => true,
 } as unknown as DesktopCache
 
 function useStored(database: ReturnType<typeof fakeDatabase>) {
@@ -232,6 +233,19 @@ describe("desktop projects while syncing", () => {
     renderHook(() => useProjects(1), { wrapper: wrapperWith() })
 
     await waitFor(() => expect(apiList).toHaveBeenCalledTimes(2))
+  })
+
+  it("does not sync an account that is signing out", async () => {
+    const database = fakeDatabase()
+    useStored(database)
+
+    renderHook(() => useProjects(1), {
+      wrapper: wrapperWith({ ...syncedBefore, canStore: () => false }),
+    })
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(apiList).not.toHaveBeenCalled()
+    expect(database.replaceApiCache).not.toHaveBeenCalled()
   })
 
   it("shows a newly created GitHub project", async () => {

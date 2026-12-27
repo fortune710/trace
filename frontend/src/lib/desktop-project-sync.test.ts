@@ -169,4 +169,36 @@ describe("DesktopApiProjectSynchronizer and a wipe", () => {
 
     expect(order).toEqual(["write", "wipe"])
   })
+
+  it("neither fetches nor writes once the account may not be stored", async () => {
+    const store = storeWith([])
+    const fetchPage = vi.fn(async () => onePage)
+
+    const result = await new DesktopApiProjectSynchronizer(
+      store,
+      fetchPage,
+      () => false,
+    ).sync("account-a")
+
+    expect(fetchPage).not.toHaveBeenCalled()
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+    expect(result.status).toBe("unavailable")
+  })
+
+  it("writes nothing when signing out begins while it fetches", async () => {
+    const store = storeWith([])
+    let mayStore = true
+    const fetchPage = async () => {
+      mayStore = false
+      return onePage
+    }
+
+    await new DesktopApiProjectSynchronizer(
+      store,
+      fetchPage,
+      () => mayStore,
+    ).sync("account-a")
+
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+  })
 })

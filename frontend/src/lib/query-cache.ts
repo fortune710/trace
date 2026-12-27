@@ -55,6 +55,8 @@ export type DesktopCache = {
   /** Calls the listener when a load finishes. Returns how to stop. */
   subscribe(listener: () => void): () => void
   markProjectsSynced(accountId: string): void
+  /** Whether data may be saved for this account. Not once it is signing out. */
+  canStore(accountId: string): boolean
   /** Whether an empty list of stored projects means there are none. */
   hasSyncedProjects(accountId: string): boolean
   /** Removes the data from memory and disk. Rejects if the disk would not. */
@@ -190,6 +192,8 @@ export function createDesktopCache({
     }
     if (session !== null) return
 
+    // One may have run since the wipe, and would be kept as if it had worked.
+    queryClient.removeQueries({ queryKey: desktopProjectSyncQueryKey })
     // Loaded data that was never confirmed leaves the screen with the disk.
     // Data fetched in this run stays behind the "session ended" dialog.
     const neverConfirmed = remembered !== undefined && confirmed === undefined
@@ -313,6 +317,8 @@ export function createDesktopCache({
         store.markProjectsSynced(accountId, new Date(now()).toISOString()),
       )
     },
+
+    canStore: (accountId) => confirmed === accountId,
 
     hasSyncedProjects: (accountId) => syncedAccount === accountId,
 
