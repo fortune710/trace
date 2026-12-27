@@ -30,13 +30,16 @@ function useTitleBarInset() {
     // If the window cannot be asked, the stylesheet's windowed fallback stays.
     const ignore = () => undefined
     update().catch(ignore)
-    const listening = appWindow.onResized(() => {
-      update().catch(ignore)
-    })
+    // Handled here, not at cleanup: until then a refusal would be unhandled.
+    const listening = appWindow
+      .onResized(() => {
+        update().catch(ignore)
+      })
+      .catch(ignore)
 
     return () => {
       isMounted = false
-      listening.then((stopListening) => stopListening()).catch(ignore)
+      listening.then((stopListening) => stopListening?.()).catch(ignore)
       style.removeProperty("--titlebar-inset")
     }
   }, [])

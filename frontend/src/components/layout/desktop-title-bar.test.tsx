@@ -227,6 +227,22 @@ describe("DesktopTitleBar", () => {
     expect(button("Back")).toBeTruthy()
   })
 
+  it("handles a refused resize listener while it is still on screen", async () => {
+    const spy = appWindow.onResized
+    // A plain function, because a spy handles the promises it returns, which
+    // would hide a rejection that the title bar leaves unhandled.
+    appWindow.onResized = (() =>
+      Promise.reject(new Error("not allowed"))) as typeof spy
+
+    try {
+      renderTitleBar()
+      await new Promise((resolve) => setTimeout(resolve, 20))
+      expect(button("Back")).toBeTruthy()
+    } finally {
+      appWindow.onResized = spy
+    }
+  })
+
   it("sits above the sidebar's search button while the sidebar is open", () => {
     renderTitleBar()
 
