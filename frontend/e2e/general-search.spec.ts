@@ -112,6 +112,10 @@ function searchDialog(page: Page) {
 }
 
 async function openSearch(page: Page, query: string) {
+  // The shortcut is heard only once the app shell is on screen.
+  await expect(
+    page.getByRole("button", { name: "Search", exact: true }),
+  ).toBeVisible()
   await page.keyboard.press("ControlOrMeta+k")
   const dialog = searchDialog(page)
   await dialog.getByRole("combobox", { name: "Search" }).fill(query)

@@ -2,6 +2,8 @@ import { useRef, useState, type FormEvent } from "react"
 import { Navigate } from "react-router-dom"
 
 import { AppShell } from "@/components/layout/app-shell"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { ProviderLogo } from "@/components/agents/provider-logo"
 import { ApiKeysPageSkeleton } from "@/components/settings/api-keys-page-skeleton"
 import { Input } from "@/components/ui/input"
@@ -149,6 +151,13 @@ function ProviderApiKeyCard({
 
 export function ApiKeysPage() {
   const credentials = useProviderCredentials()
+  const failed = credentials.isError && !credentials.data
+  useRefreshErrorToast(
+    credentials.isError && !failed,
+    credentials.errorUpdateCount,
+    "Couldn't refresh your saved API keys",
+    () => void credentials.refetch(),
+  )
 
   if (credentials.isLoading) {
     return (
@@ -176,11 +185,14 @@ export function ApiKeysPage() {
             <ProviderApiKeyCard key={details.provider} {...details} />
           ))}
         </div>
-        {credentials.isError ? (
-          <p role="alert" className="mt-6 text-sm text-destructive">
-            Could not load your saved API keys. You can still save a replacement
-            key for a provider.
-          </p>
+        {failed ? (
+          <RequestErrorState
+            size="section"
+            className="mt-6 max-w-4xl"
+            error={credentials.error}
+            title="Couldn't load your saved API keys"
+            onRetry={() => void credentials.refetch()}
+          />
         ) : null}
       </section>
     </AppShell>

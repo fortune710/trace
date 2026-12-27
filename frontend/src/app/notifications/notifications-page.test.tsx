@@ -39,6 +39,7 @@ const mockedMarkAllRead = vi.mocked(useMarkAllNotificationsRead)
 
 function notificationQuery(overrides = {}) {
   return {
+    data: { pages: [] },
     notifications: [notification],
     unreadCount: 1,
     isError: false,
@@ -116,6 +117,7 @@ describe("NotificationsPage", () => {
         notifications: [],
         unreadCount: 0,
         isError: true,
+        data: undefined,
         refetch,
       }),
     )
@@ -136,6 +138,22 @@ describe("NotificationsPage", () => {
       </MemoryRouter>,
     )
     expect(screen.getByText("No notifications yet.")).toBeTruthy()
+  })
+
+  it("keeps a loaded empty list when a refresh fails", () => {
+    mockedUseNotifications.mockReturnValue(
+      notificationQuery({
+        notifications: [],
+        unreadCount: 0,
+        isError: true,
+        errorUpdateCount: 1,
+      }),
+    )
+
+    renderPage()
+
+    expect(screen.getByText("No notifications yet.")).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
   })
 
   it("marks one notification read and marks all notifications read", () => {

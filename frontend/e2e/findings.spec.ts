@@ -217,7 +217,7 @@ test("a forbidden remediation prompt is never rendered", async ({ page }) => {
   await page.goto("/reviews/review-1/findings/finding-1")
 
   await expect(
-    page.getByText("We could not load the coding-agent prompt."),
+    page.getByText("Couldn't load the coding-agent prompt"),
   ).toBeVisible()
   await expect(page.getByText(codingPrompt)).toHaveCount(0)
 })

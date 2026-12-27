@@ -5,7 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { projectsApi } from "@/lib/api"
 import type { DesktopProjectRecord } from "@/lib/desktop-projects"
-import { useCreateLocalProject, useProjects } from "@/hooks/use-projects"
+import {
+  useCreateLocalProject,
+  useProject,
+  useProjects,
+} from "@/hooks/use-projects"
 import { useDesktopProjectSync } from "@/hooks/use-desktop-project-sync"
 import { useRuntimeEnvironment } from "@/hooks/use-runtime-environment"
 import { useSession } from "@/hooks/use-session"
@@ -76,6 +80,58 @@ describe("useProjects repository selection", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true))
     expect(projectsList).toHaveBeenCalledWith({ page: 1, pageSize: 9 })
     expect(mockedDatabase).not.toHaveBeenCalled()
+  })
+})
+
+describe("useProject in the desktop app", () => {
+  beforeEach(() => {
+    mockedRuntime.mockReturnValue({ kind: "tauri", isTauri: true, isWeb: false })
+    mockedSession.mockReturnValue({ data: { user_id: "account-a" } } as ReturnType<typeof useSession>)
+    mockedDatabase.mockResolvedValue({
+      get: vi.fn().mockResolvedValue(null),
+      getByApiProjectId: vi.fn().mockResolvedValue(null),
+    } as never)
+  })
+
+  afterEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function mockSync(error: Error | null) {
+    const syncNow = vi.fn().mockResolvedValue(undefined)
+    mockedSync.mockReturnValue({
+      isReady: true,
+      error,
+      syncNow,
+    } as unknown as ReturnType<typeof useDesktopProjectSync>)
+    return syncNow
+  }
+
+  it("says a project is missing when the cache is up to date", async () => {
+    mockSync(null)
+
+    const { result } = renderHook(() => useProject("project-a"), { wrapper })
+
+    await waitFor(() => expect(result.current.data).toBeNull())
+    expect(result.current.isError).toBe(false)
+  })
+
+  it("reports a load failure when the project sync failed", async () => {
+    const error = new Error("offline")
+    const syncNow = mockSync(error)
+
+    const { result } = renderHook(() => useProject("project-a"), { wrapper })
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.error).toBe(error)
+    expect(result.current.status).toBe("error")
+    expect(result.current.isSuccess).toBe(false)
+    expect(result.current.data).toBeUndefined()
+
+    await act(async () => {
+      await result.current.refetch()
+    })
+    expect(syncNow).toHaveBeenCalledOnce()
   })
 })
 

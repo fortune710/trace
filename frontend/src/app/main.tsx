@@ -3,9 +3,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
-import { AnalyticsErrorBoundary } from '../components/analytics/analytics-error-boundary.tsx'
 import { AnalyticsProvider } from '../components/analytics/analytics-provider.tsx'
 import { SessionBoundary } from '../components/auth/session-boundary.tsx'
+import { CrashState } from '../components/errors/crash-state.tsx'
+import { ErrorBoundary } from '../components/errors/error-boundary.tsx'
 import { Toaster } from '../components/ui/toast.tsx'
 import { TooltipProvider } from '../components/ui/tooltip.tsx'
 import { DesktopOAuthBootstrap } from '../hooks/use-desktop-oauth.ts'
@@ -20,7 +21,14 @@ createRoot(document.getElementById('root')!).render(
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <BrowserRouter>
-        <AnalyticsErrorBoundary>
+        <ErrorBoundary
+          fallback={
+            <CrashState
+              className="min-h-svh px-6 md:min-h-svh"
+              onReload={() => window.location.assign('/')}
+            />
+          }
+        >
           <AnalyticsProvider>
             <SessionBoundary>
               <Toaster />
@@ -28,7 +36,7 @@ createRoot(document.getElementById('root')!).render(
               <App />
             </SessionBoundary>
           </AnalyticsProvider>
-        </AnalyticsErrorBoundary>
+        </ErrorBoundary>
       </BrowserRouter>
     </TooltipProvider>
   </QueryClientProvider>,

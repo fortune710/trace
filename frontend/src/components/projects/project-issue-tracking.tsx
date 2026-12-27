@@ -4,6 +4,8 @@ import { Link } from "react-router-dom"
 import { IssueProviderLogo } from "@/components/issue-tracking/issue-provider-logo"
 import { notifyIssueTrackingError } from "@/components/issue-tracking/issue-tracking-feedback"
 import { ProjectIssuesSkeleton } from "@/components/projects/project-details-page-skeleton"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -75,20 +77,26 @@ export function ProjectIssueTracking({ project }: { project: Project }) {
     )
   }
 
+  const failed = details.isError && !details.data
+  useRefreshErrorToast(
+    details.isError && !failed,
+    details.errorUpdateCount,
+    "Couldn't refresh issue-tracker settings",
+    () => void details.refetch(),
+  )
+
   if (details.isLoading) {
     return <ProjectIssuesSkeleton />
   }
 
-  if (details.isError) {
+  if (failed) {
     return (
-      <div className="grid justify-items-start gap-3">
-        <p className="text-sm text-muted-foreground">
-          We could not load issue-tracker settings.
-        </p>
-        <Button type="button" variant="outline" onClick={() => void details.refetch()}>
-          Try again
-        </Button>
-      </div>
+      <RequestErrorState
+        size="section"
+        error={details.error}
+        title="Couldn't load issue-tracker settings"
+        onRetry={() => void details.refetch()}
+      />
     )
   }
 

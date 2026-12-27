@@ -183,7 +183,7 @@ describe("ApiKeysPage", () => {
 
     expect(screen.getByRole("heading", { name: "OpenAI API Key" })).toBeTruthy()
     expect(screen.getByRole("alert").textContent).toContain(
-      "Could not load your saved API keys",
+      "Couldn't load your saved API keys",
     )
   })
 })

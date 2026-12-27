@@ -5,6 +5,9 @@ import { trackEvent } from "@/lib/analytics"
 import { useTrackEntityOpened } from "@/hooks/use-track-entity-opened"
 
 import { ReviewSubmissionDialog } from "@/components/reviews/review-submission-dialog"
+import { RequestErrorState } from "@/components/errors/request-error-state"
+import { isGone } from "@/components/errors/request-errors"
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast"
 import { clearFindingSearchParams } from "@/components/findings/finding-search-params"
 import { ReviewFindings } from "@/components/findings/review-findings"
 import { FolderAccessNotice } from "@/components/projects/folder-access-notice"
@@ -72,6 +75,15 @@ function ProjectReviews({ project }: { project: Project }) {
     reviews.data?.items.length === 0 &&
     page === 1
   const hasNextPage = reviews.data?.next_offset != null
+  const failed =
+    reviews.isError &&
+    (!reviews.data?.items.length || isGone(reviews.error))
+  useRefreshErrorToast(
+    reviews.isError && !failed,
+    reviews.errorUpdateCount,
+    "Couldn't refresh reviews",
+    () => void reviews.refetch(),
+  )
 
   if (projectId === null || hasNoReviews) {
     return (
@@ -90,20 +102,14 @@ function ProjectReviews({ project }: { project: Project }) {
     return <ProjectActivitySkeleton />
   }
 
-  if (reviews.isError) {
+  if (failed) {
     return (
-      <div className="grid justify-items-start gap-3">
-        <p className="text-sm text-muted-foreground">
-          We could not load this project’s reviews.
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void reviews.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
+      <RequestErrorState
+        size="section"
+        error={reviews.error}
+        title="Couldn't load this project’s reviews"
+        onRetry={() => void reviews.refetch()}
+      />
     )
   }
 
@@ -181,6 +187,15 @@ function ProjectFindings({ project }: { project: Project }) {
   const selectedReview =
     reviews.data?.items.find((review) => review.id === selectedReviewId) ??
     reviews.data?.items[0]
+  const failed =
+    reviews.isError &&
+    (!reviews.data?.items.length || isGone(reviews.error))
+  useRefreshErrorToast(
+    reviews.isError && !failed,
+    reviews.errorUpdateCount,
+    "Couldn't refresh reviews",
+    () => void reviews.refetch(),
+  )
 
   if (projectId === null) {
     return (
@@ -199,20 +214,14 @@ function ProjectFindings({ project }: { project: Project }) {
     return <ProjectFindingsSkeleton />
   }
 
-  if (reviews.isError) {
+  if (failed) {
     return (
-      <div className="grid justify-items-start gap-3">
-        <p className="text-sm text-muted-foreground">
-          We could not load the project’s reviews.
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => void reviews.refetch()}
-        >
-          Try again
-        </Button>
-      </div>
+      <RequestErrorState
+        size="section"
+        error={reviews.error}
+        title="Couldn't load the project’s reviews"
+        onRetry={() => void reviews.refetch()}
+      />
     )
   }
 
@@ -273,11 +282,41 @@ export function ProjectDetailsPage() {
     })
   })
 
+  const failed =
+    project.isError && (!project.data || isGone(project.error))
+  useRefreshErrorToast(
+    project.isError && !failed,
+    project.errorUpdateCount,
+    "Couldn't refresh this project",
+    () => void project.refetch(),
+  )
+
   function handleReviewDialogChange(open: boolean) {
     setReviewDialogOpen(open)
     if (!open && searchParams.has("startReview")) {
       setSearchParams({}, { replace: true })
     }
+  }
+
+  // The desktop app answers null for a project that is not there.
+  if (failed || project.data === null) {
+    return (
+      <AppShell>
+        <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
+          <RequestErrorState
+            error={project.error}
+            missing={project.data === null}
+            title="Couldn't load this project"
+            notFound={{
+              title: "Project not found",
+              backTo: "/projects",
+              backLabel: "Back to projects",
+            }}
+            onRetry={() => void project.refetch()}
+          />
+        </section>
+      </AppShell>
+    )
   }
 
   return (
@@ -299,21 +338,6 @@ export function ProjectDetailsPage() {
 
         {project.isLoading ? (
           <ProjectDetailsPageSkeleton />
-        ) : null}
-
-        {project.isError ? (
-          <div className="mt-6 grid justify-items-start gap-3">
-            <p className="text-sm text-muted-foreground">
-              We could not load this project.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void project.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
         ) : null}
 
         {project.data ? (

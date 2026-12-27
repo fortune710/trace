@@ -7,6 +7,9 @@ import { useTrackEntityOpened } from "@/hooks/use-track-entity-opened";
 
 import { FindingDetailsPageSkeleton } from "@/components/findings/finding-details-page-skeleton";
 import { CodingAgentPrompt } from "@/components/findings/coding-agent-prompt";
+import { RequestErrorState } from "@/components/errors/request-error-state";
+import { isGone } from "@/components/errors/request-errors";
+import { useRefreshErrorToast } from "@/components/errors/use-refresh-error-toast";
 import { FindingIssueActions } from "@/components/findings/finding-issue-actions";
 import { FindingIssueLinks } from "@/components/findings/finding-issue-links";
 import { ProposedDiff } from "@/components/findings/proposed-diff";
@@ -20,7 +23,6 @@ import {
   BreadcrumbPage,
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
-import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useFinding } from "@/hooks/use-findings";
 import { useProject } from "@/hooks/use-projects";
@@ -93,6 +95,34 @@ export function FindingDetailsPage() {
     });
   });
 
+  const failed =
+    finding.isError && (!finding.data || isGone(finding.error));
+  useRefreshErrorToast(
+    finding.isError && !failed,
+    finding.errorUpdateCount,
+    "Couldn't refresh this finding",
+    () => void finding.refetch(),
+  );
+
+  if (failed) {
+    return (
+      <AppShell>
+        <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
+          <RequestErrorState
+            error={finding.error}
+            title="Couldn't load this finding"
+            notFound={{
+              title: "Finding not found",
+              backTo: reviewPath,
+              backLabel: "Back to findings",
+            }}
+            onRetry={() => void finding.refetch()}
+          />
+        </section>
+      </AppShell>
+    );
+  }
+
   return (
     <AppShell>
       <section className="mx-auto w-full max-w-6xl px-6 py-8 md:px-10 md:py-10">
@@ -130,20 +160,6 @@ export function FindingDetailsPage() {
           </BreadcrumbList>
         </Breadcrumb>
         {finding.isLoading ? <FindingDetailsPageSkeleton /> : null}
-        {finding.isError ? (
-          <div className="mt-6 grid justify-items-start gap-3">
-            <p className="text-sm text-muted-foreground">
-              We could not load this finding.
-            </p>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => void finding.refetch()}
-            >
-              Try again
-            </Button>
-          </div>
-        ) : null}
         {finding.data ? (
           <article className="mt-6">
             <div className="flex items-start justify-between gap-4">

@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { ProjectDetailsPage } from "@/app/projects/project-details-page"
 import { useProject } from "@/hooks/use-projects"
 import { useProjectReviews } from "@/hooks/use-reviews"
-import type { Project, Review } from "@/lib/api"
+import { toast } from "@/components/ui/toast"
+import { ApiError, type Project, type Review } from "@/lib/api"
 
 vi.mock("@/hooks/use-projects", () => ({ useProject: vi.fn() }))
 vi.mock("@/hooks/use-reviews", () => ({ useProjectReviews: vi.fn() }))
@@ -236,6 +237,49 @@ describe("ProjectDetailsPage", () => {
     expect(mockedUseProjectReviews).toHaveBeenCalledWith("project-a", 2)
   })
 
+  function failProject(data: Project | undefined, status: number) {
+    mockedUseProject.mockReturnValue({
+      data,
+      error: new ApiError(status, {}),
+      isLoading: false,
+      isError: true,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useProject>)
+  }
+
+  it("keeps a loaded project on screen when a refresh fails", () => {
+    const add = vi.spyOn(toast, "add")
+    failProject(project, 500)
+
+    renderPage()
+
+    expect(screen.getByRole("heading", { name: "Trace" })).toBeTruthy()
+    expect(screen.queryByRole("alert")).toBeNull()
+    expect(add).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Couldn't refresh this project" }),
+    )
+  })
+
+  it("replaces the page when the first load fails", () => {
+    failProject(undefined, 500)
+
+    renderPage()
+
+    expect(screen.getByRole("heading", { name: "Couldn't load this project" })).toBeTruthy()
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy()
+    expect(screen.queryByRole("navigation", { name: "breadcrumb" })).toBeNull()
+  })
+
+  it("drops a loaded project that the server says is gone", () => {
+    failProject(project, 404)
+
+    renderPage()
+
+    expect(screen.getByRole("heading", { name: "Project not found" })).toBeTruthy()
+    expect(screen.queryByRole("heading", { name: "Trace" })).toBeNull()
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull()
+  })
+
   it("shows a review-load error instead of an empty state after a failed refetch", () => {
     mockedUseProjectReviews.mockReturnValue({
       data: { items: [], next_offset: null },
@@ -247,7 +291,7 @@ describe("ProjectDetailsPage", () => {
 
     renderPage()
 
-    expect(screen.getByText("We could not load this project’s reviews.")).toBeTruthy()
+    expect(screen.getByText("Couldn't load this project’s reviews")).toBeTruthy()
     expect(screen.queryByText("No reviews yet")).toBeNull()
   })
 })
