@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
+import { advanceCacheEpoch } from "@/lib/cache-epoch"
+
 import type { Project } from "@/lib/api"
 import { DesktopApiProjectSynchronizer } from "@/lib/desktop-project-sync"
 import type { DesktopProjectRecord, LocalProjectStore } from "@/lib/desktop-projects"
@@ -98,5 +100,36 @@ describe("DesktopApiProjectSynchronizer", () => {
     expect(result.status).toBe("unavailable")
     expect(result.error).toBe(failure)
     expect(result.projects).toEqual([localProject])
+  })
+})
+
+describe("DesktopApiProjectSynchronizer and a wipe", () => {
+  const onePage = { items: [apiProject("one")], next_offset: null }
+
+  it.each([
+    ["answers", async () => onePage],
+    ["fails", () => Promise.reject(new TypeError("offline"))],
+  ])("writes nothing when the cache is wiped before the API %s", async (_name, respond) => {
+    const store = storeWith([])
+    const fetchPage = vi.fn(() => {
+      advanceCacheEpoch()
+      return respond()
+    })
+
+    const result = await new DesktopApiProjectSynchronizer(store, fetchPage).sync("account-a")
+
+    expect(store.replaceApiCache).not.toHaveBeenCalled()
+    expect(store.markApiCache).not.toHaveBeenCalled()
+    expect(result.status).toBe("unavailable")
+    expect(result.projects).toEqual([])
+  })
+
+  it("takes back what it wrote when a wipe overtook the write", async () => {
+    const store = storeWith([])
+    store.replaceApiCache.mockImplementationOnce(async () => advanceCacheEpoch())
+
+    await new DesktopApiProjectSynchronizer(store, async () => onePage).sync("account-a")
+
+    expect(store.replaceApiCache).toHaveBeenLastCalledWith("account-a", [], expect.any(String))
   })
 })

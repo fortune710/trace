@@ -23,6 +23,17 @@ pub fn hide_from_page<R: Runtime>(app: &impl Manager<R>, path: &Path) -> tauri::
     app.fs_scope().forbid_file(temporary_path(path))
 }
 
+/// Closes a folder to other users. Windows profile folders already are.
+pub fn restrict_folder_to_owner(folder: &Path) -> io::Result<()> {
+    fs::create_dir_all(folder)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
 /// Replaces a file in one step, readable only by its owner.
 pub fn write(path: &Path, contents: &[u8]) -> io::Result<()> {
     if let Some(directory) = path.parent() {
@@ -82,6 +93,20 @@ mod tests {
         assert_eq!(fs::read(&file).expect("file"), b"new");
         let mode = fs::metadata(&file).expect("file").permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_is_closed_to_other_users_without_creating_files_in_it() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let folder = temporary_directory("data").join("app");
+
+        restrict_folder_to_owner(&folder).expect("restricted");
+
+        let mode = fs::metadata(&folder).expect("folder").permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        assert_eq!(fs::read_dir(&folder).expect("folder").count(), 0);
     }
 
     // Needs a mock app; see the note in Cargo.toml.

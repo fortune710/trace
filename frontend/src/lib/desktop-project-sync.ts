@@ -1,4 +1,5 @@
 import { projectsApi, type ProjectPage } from "@/lib/api"
+import { currentCacheEpoch } from "@/lib/cache-epoch"
 import {
   mergeApiProjectCache,
   type ApiProjectSync,
@@ -24,16 +25,30 @@ export class DesktopApiProjectSynchronizer implements ApiProjectSync {
 
   async sync(accountId: string): Promise<ApiProjectSyncResult> {
     const fetchedAt = new Date().toISOString()
+    const epoch = currentCacheEpoch()
+    // A sign-out or another account's sign-in must not be undone by this.
+    const isWiped = () => epoch !== currentCacheEpoch()
+    const discarded: ApiProjectSyncResult = {
+      projects: [],
+      fetchedAt,
+      status: "unavailable",
+    }
 
     try {
       const apiProjects = await this.fetchAllPages()
       const existing = await this.store.list(accountId)
+      if (isWiped()) return discarded
+
       const merged = mergeApiProjectCache(existing, apiProjects, accountId, fetchedAt)
       await this.store.replaceApiCache(
         accountId,
         merged.filter((project) => project.persistence === "api_cache"),
         fetchedAt,
       )
+      if (isWiped()) {
+        await this.store.replaceApiCache(accountId, [], fetchedAt)
+        return discarded
+      }
 
       return {
         projects: await this.store.list(accountId),
@@ -41,6 +56,8 @@ export class DesktopApiProjectSynchronizer implements ApiProjectSync {
         status: "fresh",
       }
     } catch (error) {
+      if (isWiped()) return discarded
+
       await this.store.markApiCache(accountId, "unavailable", null)
 
       return {

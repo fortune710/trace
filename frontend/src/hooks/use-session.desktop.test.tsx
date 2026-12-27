@@ -1,13 +1,17 @@
 // @vitest-environment jsdom
 
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, renderHook, waitFor } from "@testing-library/react"
+import { act, cleanup, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { useSession } from "@/hooks/use-session"
+import { useLogout, useSession } from "@/hooks/use-session"
+import { authApi } from "@/lib/api"
+import { DesktopCacheContext } from "@/lib/desktop-cache-context"
 import { clearDesktopCsrfToken } from "@/lib/desktop-auth-state"
 import type { DesktopRequest } from "@/lib/desktop-http"
+import type { DesktopCache } from "@/lib/query-cache"
+import { apiRequestsReleased, holdApiRequests } from "@/lib/session-gate"
 
 const invoke = vi.hoisted(() => vi.fn())
 
@@ -94,5 +98,97 @@ describe("desktop session after a restart", () => {
       "/auth/session",
       "/auth/csrf",
     ])
+  })
+})
+
+describe("desktop session when the server cannot answer", () => {
+  beforeEach(() => {
+    invoke.mockReset()
+    clearDesktopCsrfToken()
+  })
+
+  afterEach(() => {
+    cleanup()
+  })
+
+  // The session has expired, and then this answers the refresh.
+  function refreshAnswers(refresh: () => Promise<unknown>) {
+    invoke
+      .mockResolvedValueOnce(reply(401, {}))
+      .mockResolvedValueOnce(reply(200, { csrf_token: "saved-token" }))
+      .mockImplementationOnce(refresh)
+  }
+
+  it.each([
+    ["the connection drops", () => Promise.reject("connection lost")],
+    ["it is busy", async () => reply(429, {})],
+    ["it fails", async () => reply(503, {})],
+  ])("is an error, not signed out, when %s during the refresh", async (_name, refresh) => {
+    refreshAnswers(refresh)
+
+    const { result } = renderSession()
+
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.data).toBeUndefined()
+  })
+
+  it("is signed out when the refresh is refused", async () => {
+    refreshAnswers(async () => reply(401, {}))
+
+    const { result } = renderSession()
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    expect(result.current.data).toBeNull()
+  })
+
+  it.each([
+    ["is confirmed", async () => reply(200, session)],
+    ["cannot be checked", () => Promise.reject("offline")],
+  ])("lets held requests go once the session %s", async (_name, answer) => {
+    invoke.mockImplementation(answer)
+    holdApiRequests()
+
+    renderSession()
+
+    await waitFor(() => expect(apiRequestsReleased()).toBeUndefined())
+  })
+})
+
+describe("desktop logout", () => {
+  beforeEach(() => {
+    invoke.mockReset()
+    clearDesktopCsrfToken()
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+  })
+
+  it.each([
+    ["succeeds", () => Promise.resolve()],
+    ["cannot reach the server", () => Promise.reject(new TypeError("offline"))],
+  ])("removes cached data when it %s", async (_name, respond) => {
+    vi.spyOn(authApi, "logout").mockImplementation(respond)
+    // The page must not wait for the disk before it leaves.
+    const signOut = vi.fn(() => new Promise<void>(() => undefined))
+    const client = new QueryClient()
+    client.setQueryData(["auth", "session"], session)
+
+    const { result } = renderHook(() => useLogout(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>
+          <DesktopCacheContext value={{ signOut } as unknown as DesktopCache}>
+            {children}
+          </DesktopCacheContext>
+        </QueryClientProvider>
+      ),
+    })
+    const settled = vi.fn()
+    act(() => result.current.mutate(undefined, { onSettled: settled }))
+
+    await waitFor(() => expect(settled).toHaveBeenCalled())
+    expect(signOut).toHaveBeenCalledOnce()
+    expect(client.getQueryData(["auth", "session"])).toBeNull()
   })
 })

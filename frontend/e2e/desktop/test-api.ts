@@ -11,6 +11,10 @@ type DesktopTestApi = {
   localApplyRequests: RecordedRequest[]
   failNextLocalApply: () => void
   expireSession: () => void
+  /** Leaves every request unanswered until released. */
+  holdResponses: () => void
+  releaseResponses: () => void
+  renameAgent: (name: string) => void
   close: () => void
 }
 
@@ -38,6 +42,9 @@ export function startDesktopTestApi(): DesktopTestApi {
   const projectCreateRequests: RecordedRequest[] = []
   const localApplyRequests: RecordedRequest[] = []
   let failNextLocalApply = false
+  let held: Promise<void> | undefined
+  let release: (() => void) | undefined
+  let agentName = "Desktop reviewer"
   const createdAt = "2026-10-29T00:00:00.000Z"
   const projectId = "project-desktop-e2e"
   const reviewId = "review-desktop-e2e"
@@ -68,8 +75,11 @@ export function startDesktopTestApi(): DesktopTestApi {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
+    // Long enough for a held request to outlast the app starting up.
+    idleTimeout: 60,
     async fetch(request) {
       if (request.method === "OPTIONS") return response(request, null, 204)
+      await held
 
       const url = new URL(request.url)
       const body = request.method === "POST"
@@ -81,7 +91,12 @@ export function startDesktopTestApi(): DesktopTestApi {
       if (url.pathname === "/auth/session" && request.method === "GET") {
         return sessionExpired
           ? response(request, { error: { code: "unauthenticated" } }, 401)
-          : response(request, { user_id: "desktop-e2e-user", session_id: "desktop-e2e-session" })
+          : response(request, {
+              user_id: "desktop-e2e-user",
+              session_id: "desktop-e2e-session",
+              // Shown once the app has confirmed the session.
+              display_name: "Desktop Tester",
+            })
       }
 
       if (url.pathname === "/auth/csrf" && request.method === "GET") {
@@ -136,7 +151,7 @@ export function startDesktopTestApi(): DesktopTestApi {
         return response(request, {
           items: [{
             id: "agent-desktop-e2e",
-            name: "Desktop reviewer",
+            name: agentName,
             personality: null,
             review_category: "engineering",
             model_provider: "openai",
@@ -263,6 +278,18 @@ export function startDesktopTestApi(): DesktopTestApi {
     },
     expireSession: () => {
       sessionExpired = true
+    },
+    holdResponses: () => {
+      held = new Promise((resolve) => {
+        release = resolve
+      })
+    },
+    releaseResponses: () => {
+      release?.()
+      held = undefined
+    },
+    renameAgent: (name) => {
+      agentName = name
     },
     close: () => server.stop(true),
   }

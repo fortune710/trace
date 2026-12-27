@@ -1,3 +1,4 @@
+import { useContext } from "react"
 import {
   keepPreviousData,
   useInfiniteQuery,
@@ -14,8 +15,16 @@ import {
   type ProjectCategory,
 } from "@/lib/api"
 import { trackEvent } from "@/lib/analytics"
+import { DesktopCacheContext } from "@/lib/desktop-cache-context"
+import {
+  desktopProjectDetailKey,
+  desktopProjectListKey,
+  desktopProjectPage,
+  PROJECTS_PAGE_SIZE,
+} from "@/lib/desktop-project-queries"
 import { toProjectResponse, type DesktopProjectRecord } from "@/lib/desktop-projects"
 import { getLocalProjectsDatabase } from "@/lib/local-projects-database"
+import { useCacheAccountId } from "@/hooks/use-cache-account"
 import { useDesktopProjectSync } from "@/hooks/use-desktop-project-sync"
 import { useRuntimeEnvironment } from "@/hooks/use-runtime-environment"
 import { useSession } from "@/hooks/use-session"
@@ -36,13 +45,34 @@ export type CreateLocalProjectInput = {
 }
 
 export const projectsQueryKey = ["projects"] as const
-const PROJECTS_PAGE_SIZE = 9
+
+/**
+ * Stored projects are shown at once, before the sync that brings them up to
+ * date, so what they lack may only be what has not arrived yet.
+ */
+function useStoredProjects() {
+  const session = useSession()
+  const sync = useDesktopProjectSync()
+  const cache = useContext(DesktopCacheContext)
+  const accountId = useCacheAccountId()
+  const isSyncDue =
+    !sync.isSuccess && (sync.isFetching || session.isPending)
+
+  return {
+    accountId,
+    // An empty store means there are no projects only after a first sync.
+    isFirstSyncDue:
+      isSyncDue && !(accountId && cache?.hasSyncedProjects(accountId)),
+    isSyncing: sync.isFetching || isSyncDue,
+    // Why they could not be brought up to date.
+    failure: sync.error ?? (session.data ? null : session.error),
+    retry: () => (session.data ? sync.syncNow() : session.refetch()),
+  }
+}
 
 export function useProjects(page: number) {
   const runtime = useRuntimeEnvironment()
-  const session = useSession()
-  const sync = useDesktopProjectSync()
-  const accountId = session.data?.user_id
+  const { accountId, isFirstSyncDue } = useStoredProjects()
   const webQuery = useQuery({
     queryKey: [...projectsQueryKey, page, PROJECTS_PAGE_SIZE],
     queryFn: () => projectsApi.list({ page, pageSize: PROJECTS_PAGE_SIZE }),
@@ -51,19 +81,12 @@ export function useProjects(page: number) {
     retry: false,
   })
   const desktopQuery = useQuery({
-    queryKey: [...projectsQueryKey, "desktop", accountId, page, PROJECTS_PAGE_SIZE],
+    queryKey: desktopProjectListKey(accountId, page),
     queryFn: async () => {
       const database = await getLocalProjectsDatabase()
-      const allProjects = (await database.list(accountId!)).map(toProjectResponse)
-      const start = (page - 1) * PROJECTS_PAGE_SIZE
-      const items = allProjects.slice(start, start + PROJECTS_PAGE_SIZE)
-      const nextStart = start + PROJECTS_PAGE_SIZE
-      return {
-        items,
-        next_offset: nextStart < allProjects.length ? nextStart : null,
-      }
+      return desktopProjectPage(await database.list(accountId!), page)
     },
-    enabled: runtime.isTauri && Boolean(accountId) && sync.isReady,
+    enabled: runtime.isTauri && Boolean(accountId),
     placeholderData: keepPreviousData,
     staleTime: Infinity,
     retry: false,
@@ -72,6 +95,9 @@ export function useProjects(page: number) {
 
   return {
     ...query,
+    isLoading:
+      query.isLoading ||
+      (runtime.isTauri && isFirstSyncDue && !query.data?.items.length),
     projects: query.data?.items ?? [],
     hasNextPage: query.data?.next_offset !== null,
   }
@@ -79,9 +105,7 @@ export function useProjects(page: number) {
 
 export function useProject(projectId: string | undefined) {
   const runtime = useRuntimeEnvironment()
-  const session = useSession()
-  const sync = useDesktopProjectSync()
-  const accountId = session.data?.user_id
+  const { accountId, isSyncing, failure, retry } = useStoredProjects()
   const webQuery = useQuery({
     queryKey: [...projectsQueryKey, "detail", projectId],
     queryFn: () => projectsApi.get(projectId!),
@@ -89,7 +113,7 @@ export function useProject(projectId: string | undefined) {
     retry: false,
   })
   const desktopQuery = useQuery({
-    queryKey: [...projectsQueryKey, "desktop", "detail", accountId, projectId],
+    queryKey: desktopProjectDetailKey(accountId, projectId),
     queryFn: async () => {
       const database = await getLocalProjectsDatabase()
       const project =
@@ -97,25 +121,38 @@ export function useProject(projectId: string | undefined) {
         (await database.getByApiProjectId(accountId!, projectId!))
       return project ? toProjectResponse(project) : null
     },
-    enabled: runtime.isTauri && Boolean(accountId) && Boolean(projectId) && sync.isReady,
+    enabled: runtime.isTauri && Boolean(accountId) && Boolean(projectId),
     staleTime: Infinity,
     retry: false,
   })
 
   if (!runtime.isTauri) return webQuery
+  if (desktopQuery.data !== null) return desktopQuery
 
-  // A cache that could not be brought up to date cannot say a project is gone.
-  if (desktopQuery.data === null && sync.error) {
+  // Not stored yet is different from not existing.
+  if (isSyncing) {
     return {
       ...desktopQuery,
       data: undefined,
-      error: sync.error,
+      status: "pending" as const,
+      isPending: true,
+      isLoading: true,
+      isSuccess: false,
+    }
+  }
+
+  // A cache that could not be brought up to date cannot say a project is gone.
+  if (failure) {
+    return {
+      ...desktopQuery,
+      data: undefined,
+      error: failure,
       status: "error" as const,
       isError: true,
       isSuccess: false,
       isLoadingError: true,
       refetch: async () => {
-        await sync.syncNow()
+        await retry()
         return desktopQuery.refetch()
       },
     }

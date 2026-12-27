@@ -53,7 +53,7 @@ function wrapper({ children }: { children: React.ReactNode }) {
 describe("useProjects repository selection", () => {
   beforeEach(() => {
     mockedSession.mockReturnValue({ data: { user_id: "account-a" } } as ReturnType<typeof useSession>)
-    mockedSync.mockReturnValue({ isReady: true, syncNow: vi.fn() } as unknown as ReturnType<typeof useDesktopProjectSync>)
+    mockedSync.mockReturnValue({ isSuccess: true, isFetching: false, syncNow: vi.fn() } as unknown as ReturnType<typeof useDesktopProjectSync>)
     mockedDatabase.mockResolvedValue({ list: vi.fn().mockResolvedValue([localRecord]) } as never)
     projectsList.mockReset()
   })
@@ -100,7 +100,8 @@ describe("useProject in the desktop app", () => {
   function mockSync(error: Error | null) {
     const syncNow = vi.fn().mockResolvedValue(undefined)
     mockedSync.mockReturnValue({
-      isReady: true,
+      isSuccess: true,
+      isFetching: false,
       error,
       syncNow,
     } as unknown as ReturnType<typeof useDesktopProjectSync>)

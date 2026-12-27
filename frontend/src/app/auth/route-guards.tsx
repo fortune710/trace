@@ -1,3 +1,4 @@
+import { useState } from "react"
 import { Navigate, Outlet, useLocation } from "react-router-dom"
 
 import { rememberReturnTo } from "@/app/auth/return-to"
@@ -6,6 +7,7 @@ import { CrashState } from "@/components/errors/crash-state"
 import { ErrorBoundary } from "@/components/errors/error-boundary"
 import { AppShell } from "@/components/layout/app-shell"
 import { useSessionBoundary } from "@/components/auth/session-boundary-context"
+import { useCacheAccountId } from "@/hooks/use-cache-account"
 import { NotificationStream } from "@/hooks/use-notifications"
 import { useSession } from "@/hooks/use-session"
 
@@ -21,12 +23,22 @@ export function AuthenticatedOnly() {
   const session = useSession()
   const location = useLocation()
   const boundary = useSessionBoundary()
+  const accountId = useCacheAccountId()
+  // The desktop app shows the last account's data until the session is known.
+  const showingCache = session.data === undefined && accountId !== undefined
 
-  if (session.isPending) {
+  // Pages are rebuilt for a different account, so that none of the last one's
+  // rows stay up. They stay as they are when a session merely ends.
+  const [pageAccountId, setPageAccountId] = useState(accountId)
+  if (accountId && accountId !== pageAccountId) {
+    setPageAccountId(accountId)
+  }
+
+  if (session.isPending && !showingCache) {
     return <AuthLoading />
   }
 
-  if (!session.data && !boundary.isSessionExpired) {
+  if (!session.data && !showingCache && !boundary.isSessionExpired) {
     rememberReturnTo(`${location.pathname}${location.search}`)
     return <Navigate to="/sign-in" replace />
   }
@@ -35,6 +47,7 @@ export function AuthenticatedOnly() {
     <>
       <NotificationStream />
       <ErrorBoundary
+        key={pageAccountId}
         fallback={pageCrash}
         resetKey={location.pathname}
       >

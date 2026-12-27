@@ -5,7 +5,11 @@ import {
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query'
-import { authApi, isUnauthenticated, type Session } from '@/lib/api'
+import { useContext } from 'react'
+import { ApiError, authApi, isUnauthenticated, type Session } from '@/lib/api'
+import { getRuntimeKind } from '@/hooks/use-runtime-environment'
+import { releaseApiRequests } from '@/lib/session-gate'
+import { DesktopCacheContext } from '@/lib/desktop-cache-context'
 import { useSessionBoundary } from '@/components/auth/session-boundary-context'
 import { resetAnalytics, trackEvent } from '@/lib/analytics'
 
@@ -49,7 +53,12 @@ function refreshOnce() {
   return refreshInFlight
 }
 
-async function loadSession(): Promise<Session | null> {
+/** The server did not say no: it could not be reached, or could not answer. */
+function isUnanswered(error: unknown) {
+  return !(error instanceof ApiError) || error.status === 429 || error.status >= 500
+}
+
+async function checkSession(): Promise<Session | null> {
   try {
     return await authApi.session()
   } catch (error) {
@@ -61,8 +70,21 @@ async function loadSession(): Promise<Session | null> {
   try {
     await refreshOnce()
     return await authApi.session()
-  } catch {
+  } catch (error) {
+    // The desktop app drops its cached data when signed out, so there only a
+    // real refusal counts.
+    if (getRuntimeKind() === 'tauri' && isUnanswered(error)) {
+      throw error
+    }
     return null
+  }
+}
+
+async function loadSession() {
+  try {
+    return await checkSession()
+  } finally {
+    releaseApiRequests()
   }
 }
 
@@ -79,6 +101,7 @@ export function useSession() {
 export function useLogout() {
   const queryClient = useQueryClient()
   const boundary = useSessionBoundary()
+  const cache = useContext(DesktopCacheContext)
 
   return useMutation({
     mutationFn: authApi.logout,
@@ -90,6 +113,9 @@ export function useLogout() {
     onError: () => boundary.clearIntentionalLogout(),
     onSettled: () => {
       resetAnalytics()
+      // Whether or not the server heard, nothing of this account stays here.
+      // Not awaited: the caller leaves the page before the guard sees this.
+      void cache?.signOut()
       queryClient.setQueryData(sessionQueryKey, null)
     },
   })

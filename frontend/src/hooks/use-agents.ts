@@ -1,5 +1,6 @@
 import {
   keepPreviousData,
+  queryOptions,
   useMutation,
   useQuery,
   useQueryClient,
@@ -26,8 +27,9 @@ export const agentsQueryKey = ["agents"] as const
 export const credentialsQueryKey = ["credentials"] as const
 export const AGENTS_PAGE_SIZE = 9
 
-export function useAgents(page: number) {
-  const query = useQuery({
+/** Shared with the desktop preload, so that the page finds its results. */
+export function agentsListQueryOptions(page: number) {
+  return queryOptions({
     queryKey: [...agentsQueryKey, page, AGENTS_PAGE_SIZE, "all"],
     queryFn: () =>
       agentsApi.list({
@@ -35,8 +37,14 @@ export function useAgents(page: number) {
         pageSize: AGENTS_PAGE_SIZE,
         includeDisabled: true,
       }),
-    placeholderData: keepPreviousData,
     retry: false,
+  })
+}
+
+export function useAgents(page: number) {
+  const query = useQuery({
+    ...agentsListQueryOptions(page),
+    placeholderData: keepPreviousData,
   })
 
   return {
