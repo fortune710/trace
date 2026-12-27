@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { isTauri } from "@tauri-apps/api/core"
 import {
   getNativeOsVersion,
+  hasOverlayTitleBar,
   useRuntimeEnvironment,
 } from "@/hooks/use-runtime-environment"
 
@@ -62,5 +63,42 @@ describe("getNativeOsVersion", () => {
     mockedIsTauri.mockReturnValue(true)
 
     expect(getNativeOsVersion()).toBeUndefined()
+  })
+})
+
+describe("hasOverlayTitleBar", () => {
+  beforeEach(() => {
+    mockedIsTauri.mockReset()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it("is off in a browser, whatever the system", () => {
+    mockedIsTauri.mockReturnValue(false)
+    vi.stubGlobal("__TAURI_OS_PLUGIN_INTERNALS__", { platform: "macos" })
+
+    expect(hasOverlayTitleBar()).toBe(false)
+  })
+
+  it("is on in the macOS app", () => {
+    mockedIsTauri.mockReturnValue(true)
+    vi.stubGlobal("__TAURI_OS_PLUGIN_INTERNALS__", { platform: "macos" })
+
+    expect(hasOverlayTitleBar()).toBe(true)
+  })
+
+  it.each(["windows", "linux"])("is off in the %s app", (platform) => {
+    mockedIsTauri.mockReturnValue(true)
+    vi.stubGlobal("__TAURI_OS_PLUGIN_INTERNALS__", { platform })
+
+    expect(hasOverlayTitleBar()).toBe(false)
+  })
+
+  it("is off when the native plugin is missing", () => {
+    mockedIsTauri.mockReturnValue(true)
+
+    expect(hasOverlayTitleBar()).toBe(false)
   })
 })

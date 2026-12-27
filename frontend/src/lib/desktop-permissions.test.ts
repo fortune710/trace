@@ -39,4 +39,9 @@ describe("desktop permissions", () => {
       ]),
     )
   })
+
+  it("lets the page drag the window that has no title bar", () => {
+    // Not part of core:default, and dragging does nothing at all without it.
+    expect(permissions).toContain("core:window:allow-start-dragging")
+  })
 })
