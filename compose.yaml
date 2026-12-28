@@ -457,6 +457,7 @@ services:
       dockerfile: Dockerfile
     command: ["./start-review-execution-worker.sh"]
     environment:
+      AUTH_ENVIRONMENT: ${AUTH_ENVIRONMENT:-development}
       REDIS_URL: ${REDIS_URL:?Set REDIS_URL in .env}
       DATABASE_URL: postgresql://trace_internal:${TRACE_INTERNAL_PASSWORD:?Set TRACE_INTERNAL_PASSWORD in .env}@postgres:5432/trace
       REVIEW_RABBITMQ_URL: ${REVIEW_RABBITMQ_URL:-${AUTH_RABBITMQ_URL:?Set AUTH_RABBITMQ_URL in .env}}

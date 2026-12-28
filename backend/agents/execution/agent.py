@@ -25,6 +25,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
+from agents.execution import local_model
 from agents.execution.checkpoint import LocalContentMiddleware, thread_id
 from agents.execution.diagnostics import schema_error_fields
 from agents.execution.patches import (
@@ -421,6 +422,8 @@ class Agent:
     def _model(self):
         api_key = self._provider_api_key()
         if self.provider == "openai":
+            if local_model.is_enabled():
+                return local_model.chat_model(api_key)
             from langchain_openai import ChatOpenAI
 
             return ChatOpenAI(model=self.model, api_key=api_key)
