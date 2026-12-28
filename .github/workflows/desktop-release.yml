@@ -50,9 +50,9 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  # GitHub marks a release as latest when it is published, before it has any
-  # installer. Hand "latest" back until the installers are attached, so that
-  # /releases/latest never points at a release with nothing to download.
+  # A backstop for a release published with "Set as the latest release" ticked.
+  # GitHub then makes it latest at once, before it has any installer, and this
+  # hands "latest" back moments later. Unticking the box avoids even that gap.
   hold-latest:
     needs: prepare
     if: github.event_name == 'release' && !github.event.release.prerelease
@@ -134,10 +134,17 @@ jobs:
           path: dist-release/*
           if-no-files-found: error
 
-  # Runs only when both platforms built, so a release never gets just one.
+  # Runs only when both platforms built, so a release never gets just one. It
+  # waits for hold-latest, so promoting is always the last change to "latest".
   publish:
-    needs: [prepare, build]
-    if: github.event_name == 'release'
+    needs: [prepare, build, hold-latest]
+    # hold-latest is skipped for a pre-release. Without a status function, that
+    # would skip this job too.
+    if: >-
+      !cancelled() && github.event_name == 'release' &&
+      needs.prepare.result == 'success' &&
+      needs.build.result == 'success' &&
+      contains(fromJSON('["success", "skipped"]'), needs.hold-latest.result)
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -28,6 +28,17 @@ On a high level, Trace will operate with the client-server model, with the serve
 
 - Sentry: For error monitoring and observability of API serve and user interface to ensure reliability of the platform.
 
+## Symlinks on Windows
+
+`CLAUDE.md` and the folders under `.claude/skills/` are symlinks. Without symlink
+support, Git writes them as one-line text files, and Claude Code misses the
+project's instructions and skills. Turn on Windows Developer Mode, then clone
+with:
+
+```bash
+git clone -c core.symlinks=true https://github.com/fortune710/trace.git
+```
+
 ## Local services
 
 Docker Compose runs the FastAPI backend, email worker, review-dispatch worker,

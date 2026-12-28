@@ -61,10 +61,16 @@ URLs; no provider secret belongs in the desktop bundle.
 Publishing a GitHub release runs `.github/workflows/desktop-release.yml`, which
 builds the installers and attaches them to that release.
 
-1. Create the release from `main`, with a new tag such as `v1.2.3` or
-   `v1.2.3-beta.1`. Write its notes with the `release-notes` skill.
-2. Publish it. The tag sets the app's version, so no version file needs editing.
-3. Wait for the **Desktop Release** run to finish.
+1. Create the release from `main`, with a new tag such as `v1.2.3`. The tagged
+   commit must contain the workflow file: a tag on an older commit starts no
+   build. Write the notes with the `release-notes` skill.
+2. Untick **Set as the latest release**. The workflow marks the release latest
+   once its installers are attached. Left ticked, the release is latest for a
+   moment with nothing to download.
+3. If a version such as `v1.2.3-beta.1` should not become latest, tick **Set as
+   a pre-release**. The workflow goes by that box, not by the tag.
+4. Publish it. The tag sets the app's version, so no version file needs editing.
+5. Wait for the **Desktop Release** run to finish.
 
 | Platform                        | Under the version number              | Under latest                         |
 | ------------------------------- | ------------------------------------- | ------------------------------------ |
@@ -82,9 +88,9 @@ A release marked as a pre-release gets only the version-numbered files and never
 becomes the latest one. If a build fails, nothing is attached. Re-run the failed
 jobs from the Actions tab, or fix the problem on `main` and publish a new release.
 
-Running the workflow by hand (**Run workflow**), or opening a pull request that
-changes it, is a dry run: the installers are kept as workflow artifacts and
-nothing is published.
+Running the workflow by hand (**Run workflow**), or opening a pull request into
+`main` that changes it, is a dry run: the installers are kept as workflow
+artifacts and nothing is published.
 
 The installers are not signed with an Apple or Windows certificate. On macOS,
 allow the app under **System Settings > Privacy & Security** after the first
