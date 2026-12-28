@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from contextlib import asynccontextmanager, suppress
+from uuid import UUID
 
 from fastapi import FastAPI, Request, status
 from fastapi.responses import JSONResponse
@@ -30,6 +31,9 @@ from db.session import (
     get_engine,
     get_redis_client,
 )
+from device_bridge.clients import close_device_redis, get_device_redis
+from device_bridge.routes import install_device_routes
+from device_bridge.waiting import has_pending_local_review
 from notifications.stream import broker as notification_broker
 from search.logging import configure_search_logging
 from search.telemetry import telemetry as search_telemetry
@@ -43,6 +47,11 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         response = await call_next(request)
         response.headers["X-Request-ID"] = request.state.request_id
         return response
+
+
+def _has_pending_local_review(owner_id: UUID, device_id: str) -> bool:
+    """Keep an unused connection open while a review still needs it."""
+    return has_pending_local_review(get_engine(), owner_id, device_id)
 
 
 def _audit_hasher(settings: AuthSettings) -> AuditHasher | None:
@@ -113,6 +122,7 @@ def create_app(
                 with suppress(asyncio.CancelledError):
                     await vault_renewal_task
             await close_redis_client()
+            await close_device_redis()
             # The audit recorder owns no connection itself, but references the
             # process-cached engine. Clear it before disposing that pool so a
             # later application lifecycle cannot reuse the stale recorder.
@@ -175,6 +185,12 @@ def create_app(
         audit_recorder=active_audit_recorder,
     )
     application.include_router(v1_router)
+    install_device_routes(
+        application,
+        redis_factory=get_device_redis,
+        allowed_origins=set(auth_settings.desktop_allowed_origins),
+        has_pending_work=_has_pending_local_review,
+    )
 
     @application.get("/")
     def read_root() -> dict[str, str]:

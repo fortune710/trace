@@ -90,6 +90,14 @@ class Review(Base):
         PostgreSQLUUID(as_uuid=True), nullable=False
     )
     source_revision: Mapped[str] = mapped_column(sa.Text(), nullable=False)
+    # The computer holding a local folder, and since when the review has waited
+    # for it.
+    device_id: Mapped[UUID | None] = mapped_column(
+        PostgreSQLUUID(as_uuid=True), nullable=True
+    )
+    device_wait_since: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
     source_kind: Mapped[RepositorySource] = mapped_column(
         native_enum(RepositorySource, "repository_source", "public"), nullable=False
     )
@@ -396,6 +404,11 @@ class ReviewAgentExecutionConfig(Base):
 
 sa.Index("reviews_owner_created_idx", Review.owner_id, Review.created_at.desc())
 sa.Index("reviews_owner_project_idx", Review.owner_id, Review.project_id)
+sa.Index(
+    "reviews_device_waiting_idx",
+    Review.device_wait_since,
+    postgresql_where=Review.device_wait_since.is_not(None),
+)
 sa.Index(
     "reviews_owner_source_revision_idx",
     Review.owner_id,

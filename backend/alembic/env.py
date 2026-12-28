@@ -65,6 +65,19 @@ def compare_type(
     return None
 
 
+# LangGraph's saver decides the shape of these; a migration creates them, and no
+# model describes them.
+SAVED_PROGRESS_TABLES = {"checkpoints", "checkpoint_blobs", "checkpoint_writes"}
+
+
+def include_name(name: str | None, type_: str, parent_names: Any) -> bool:
+    return not (
+        type_ == "table"
+        and parent_names.get("schema_name") == "private"
+        and name in SAVED_PROGRESS_TABLES
+    )
+
+
 def migration_database_url() -> str:
     url = os.getenv("MIGRATION_DATABASE_URL")
     if not url:
@@ -107,6 +120,7 @@ def run_migrations_online() -> None:
             target_metadata=target_metadata,
             compare_type=compare_type,
             include_schemas=True,
+            include_name=include_name,
         )
 
         with context.begin_transaction():

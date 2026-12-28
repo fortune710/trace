@@ -199,7 +199,12 @@ class ReviewDispatchWorker:
                                 == ReviewDispatchStatus.PROCESSING,
                                 ReviewDispatchJob.updated_at <= stale_before,
                             ),
-                        )
+                        ),
+                        # Held back until the user's computer returns.
+                        ~sa.exists().where(
+                            Review.id == ReviewDispatchJob.review_id,
+                            Review.device_wait_since.is_not(None),
+                        ),
                     )
                     .order_by(
                         ReviewDispatchJob.created_at,
@@ -370,7 +375,9 @@ class ReviewDispatchWorker:
         *,
         poll_seconds: float = 1.0,
         should_stop: Callable[[], bool] = lambda: False,
+        housekeeping: Callable[[], None] = lambda: None,
     ) -> None:
         while not should_stop():
+            housekeeping()
             if not self.run_once():
                 sleep_unless_stopped(poll_seconds, should_stop)

@@ -92,3 +92,15 @@ def test_nginx_admits_the_largest_valid_local_source_upload() -> None:
     assert int(avatar_limit[1]) * 1024 >= MAX_AVATAR_BYTES + 4 * 1024
     # Every other backend route keeps NGINX's default request body limit.
     assert https.count("client_max_body_size") == 2
+
+
+def test_the_workers_that_reach_a_desktop_are_given_redis() -> None:
+    import yaml
+
+    for name in ("compose.yaml", "compose.production.yaml"):
+        services = yaml.safe_load((ROOT_DIRECTORY / name).read_text())["services"]
+        for worker in ("review-dispatch-worker", "review-execution-worker"):
+            service = services[worker]
+            assert "REDIS_URL" in service["environment"], (name, worker)
+            assert "redis" in service["depends_on"], (name, worker)
+            assert "data" in service["networks"], (name, worker)

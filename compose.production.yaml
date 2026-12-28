@@ -314,6 +314,7 @@ services:
     <<: [*backend-image, *app-hardening]
     command: ["./start-review-dispatch-worker.sh"]
     environment:
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL}
       DATABASE_URL: postgresql://trace_internal:${TRACE_INTERNAL_PASSWORD:?Set TRACE_INTERNAL_PASSWORD}@postgres:5432/trace
       REVIEW_RABBITMQ_URL: ${REVIEW_RABBITMQ_URL:?Set REVIEW_RABBITMQ_URL}
       REVIEW_MAX_ATTEMPTS: ${REVIEW_MAX_ATTEMPTS:-8}
@@ -324,6 +325,8 @@ services:
       PYTHONDONTWRITEBYTECODE: "1"
       PYTHONUNBUFFERED: "1"
     depends_on:
+      redis:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       rabbitmq:
@@ -366,6 +369,7 @@ services:
     command: ["./start-review-execution-worker.sh"]
     environment:
       <<: *vault-settings
+      REDIS_URL: ${REDIS_URL:?Set REDIS_URL}
       AUTH_ENVIRONMENT: production
       DATABASE_URL: postgresql://trace_internal:${TRACE_INTERNAL_PASSWORD:?Set TRACE_INTERNAL_PASSWORD}@postgres:5432/trace
       REVIEW_RABBITMQ_URL: ${REVIEW_RABBITMQ_URL:?Set REVIEW_RABBITMQ_URL}
@@ -388,6 +392,8 @@ services:
       - source: vault_runtime_token
         target: /run/vault/trace-backend-token
     depends_on:
+      redis:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       rabbitmq:
