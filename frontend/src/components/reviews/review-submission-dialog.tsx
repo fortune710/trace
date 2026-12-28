@@ -37,7 +37,7 @@ function startFailureDescription(error: unknown) {
 
 function snapshotDescription(project: Project) {
   if (project.source === "local") {
-    return "Trace will capture a local integrity snapshot after you submit. Folder paths and file contents stay on this device."
+    return "Trace will copy this folder on this computer when you submit, and the copy stays here. Reviewers ask for the files they need, so keep Trace open until the review finishes. What they read is sent to their model provider, and findings can quote it."
   }
 
   return "Trace will resolve the selected GitHub branch to a fresh immutable commit before queueing the review."

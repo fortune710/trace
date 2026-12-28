@@ -353,6 +353,8 @@ EXPECTED_COLUMNS = {
         "idempotency_id",
         "idempotency_key_digest",
         "request_digest",
+        "device_id",
+        "device_wait_since",
     },
     "public.review_agents": {
         "owner_id",

@@ -6,6 +6,7 @@ import App from './App.tsx'
 import { AnalyticsProvider } from '../components/analytics/analytics-provider.tsx'
 import { SessionBoundary } from '../components/auth/session-boundary.tsx'
 import { DesktopPreload } from '../components/desktop-preload.tsx'
+import { DeviceTools } from '../components/device-tools.tsx'
 import { DesktopTitleBar } from '../components/layout/desktop-title-bar.tsx'
 import { CrashState } from '../components/errors/crash-state.tsx'
 import { ErrorBoundary } from '../components/errors/error-boundary.tsx'
@@ -46,6 +47,7 @@ async function start() {
                   <Toaster />
                   <DesktopOAuthBootstrap />
                   <DesktopPreload />
+                  <DeviceTools />
                   <App />
                 </SessionBoundary>
               </AnalyticsProvider>

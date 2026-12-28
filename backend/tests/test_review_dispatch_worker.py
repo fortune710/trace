@@ -90,6 +90,9 @@ class CancellingAfterClaimWorker(ReviewDispatchWorker):
         return super()._review_is_queued(claim)
 
 
+_DEVICE_ID = UUID(int=0xD)
+
+
 def _local_snapshot(project_id: UUID) -> dict[str, object]:
     return {
         "source_id": project_id,
@@ -106,6 +109,7 @@ class ReviewService(BaseReviewService):
             values = {
                 **values,
                 "local_source_snapshot": _local_snapshot(values["project_id"]),
+                "device_id": _DEVICE_ID,
             }
         return super().create(
             owner_id=owner_id,
@@ -301,6 +305,7 @@ def test_issue_4_submission_queues_exactly_selected_enabled_agent_snapshots() ->
                 "project_id": project_id,
                 "agent_ids": [second_agent_id, first_agent_id],
                 "local_source_snapshot": _local_snapshot(project_id),
+                "device_id": _DEVICE_ID,
             },
             idempotency_key="issue-4-selected-agents",
         )
@@ -368,6 +373,7 @@ def test_local_snapshot_rejections_leave_no_review_graph(kind: str) -> None:
                     "project_id": project_id,
                     "agent_ids": [agent_id],
                     "local_source_snapshot": supplied,
+                    "device_id": _DEVICE_ID,
                 },
                 idempotency_key=f"invalid-snapshot-{uuid4()}",
             )
@@ -404,6 +410,7 @@ def test_cross_account_project_and_agent_cannot_be_submitted() -> None:
                     "project_id": other_project_id,
                     "agent_ids": [agent_id],
                     "local_source_snapshot": _local_snapshot(other_project_id),
+                    "device_id": _DEVICE_ID,
                 },
                 idempotency_key="cross-account-project",
             )
@@ -414,6 +421,7 @@ def test_cross_account_project_and_agent_cannot_be_submitted() -> None:
                     "project_id": project_id,
                     "agent_ids": [other_agent_id],
                     "local_source_snapshot": _local_snapshot(project_id),
+                    "device_id": _DEVICE_ID,
                 },
                 idempotency_key="cross-account-agent",
             )

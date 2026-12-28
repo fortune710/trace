@@ -68,6 +68,7 @@ const requests: Record<string, Record<string, unknown[]>> = {
     list: [{ ...page, projectId: "project-1" }],
     create: [none, "idempotency-key"],
     get: ["review-1"],
+    cancel: ["review-1"],
   },
   searchApi: {
     search: ["auth"],

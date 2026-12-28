@@ -373,6 +373,8 @@ export type Review = {
   created_at: string
   updated_at: string
   agents: ReviewAgent[]
+  /** A local review is set aside until its computer is back. */
+  waiting_for_device?: boolean
   warnings?: string[]
   remediation_generation_failed_count?: number
 }
@@ -386,15 +388,8 @@ export type ReviewCreate = {
   project_id: string
   agent_ids: string[]
   local_source_snapshot?: LocalSourceSnapshot
-  local_source_upload?: {
-    digest: string
-    entries: {
-      path: string
-      directory: boolean
-      content_base64: string | null
-      content_sha256?: string | null
-    }[]
-  }
+  /** The computer that holds a local folder and answers for it. */
+  device_id?: string
 }
 
 export type FindingSeverity = "info" | "low" | "medium" | "high" | "critical"
@@ -925,6 +920,10 @@ export const reviewsApi = {
     }),
   get: (reviewId: string) =>
     request<Review>(`/api/v1/reviews/${encodeURIComponent(reviewId)}`),
+  cancel: (reviewId: string) =>
+    request<Review>(`/api/v1/reviews/${encodeURIComponent(reviewId)}/cancel`, {
+      method: "POST",
+    }),
 }
 
 export const searchApi = {

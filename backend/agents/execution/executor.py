@@ -5,14 +5,17 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langsmith import Client
 from langsmith.run_helpers import tracing_context
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -26,6 +29,7 @@ from agents.execution.agent import (
     ReviewOutputInvalid,
     ReviewTarget,
 )
+from agents.execution.checkpoint import open_saver, thread_id
 from agents.execution.diagnostics import PatchGenerationError
 from agents.execution.orchestrator import OrchestratorAgent
 from agents.execution.redaction import redact_text
@@ -42,6 +46,10 @@ from auth.uuids import uuid7
 from credentials.models import CredentialProvider
 from db.rls import principal_transaction
 from db.types import RepositorySource
+from device_bridge import waiting
+from device_bridge.clients import get_worker_redis
+from device_bridge.relay import DeviceChannel, DeviceSnapshotMissing, DeviceUnavailable
+from device_bridge.source import DeviceSourceReader
 from external_repositories.service import RepositoryService
 from findings.models import Finding
 from notifications.models import NotificationEventType
@@ -53,6 +61,7 @@ from remediations.models import (
 )
 from remediations.patch_store import PatchStore
 from reviews.config import AgentExecutionSettings
+from reviews.failure import fail_review
 from reviews.models import (
     Review,
     ReviewAgent,
@@ -65,6 +74,8 @@ from reviews.models import (
 from users.models import User
 
 logger = logging.getLogger("trace.agent_execution")
+
+_FINISHED_AGENT = (ReviewAgentStatus.COMPLETED, ReviewAgentStatus.FAILED)
 
 
 class ExecutionFailure(RuntimeError):
@@ -101,6 +112,13 @@ def _source_failure_code(
     return "source_unavailable"
 
 
+def _withhold_error_text(traced: dict) -> dict:
+    """Trace which error happened, never its message: it can quote files."""
+    kind = re.match(r"\w+", str(traced.get("error", "")))
+    name = kind.group() if kind else "Error"
+    return {"error": f"{name}: text withheld, it can quote local files"}
+
+
 class ReviewExecutionService:
     def __init__(
         self,
@@ -109,27 +127,57 @@ class ReviewExecutionService:
         credential_service: CredentialService,
         repository_service: RepositoryService,
         settings: AgentExecutionSettings,
+        device_redis: Callable[[], Any] = get_worker_redis,
+        channel_factory: Callable[..., Any] = DeviceChannel,
     ) -> None:
+        self._device_redis = device_redis
+        self._channel_factory = channel_factory
         self._engine = engine
         self._credential_service = credential_service
         self._repository_service = repository_service
         self._settings = settings
         self._settings.validate_for_execution()
         self._langsmith: Client | None = None
+        self._private_langsmith: Client | None = None
         if self._settings.langsmith_tracing:
-            langsmith_api_key = self._settings.langsmith_api_key
-            if langsmith_api_key is None:
-                raise RuntimeError(
-                    "LangSmith API key is required when tracing is enabled"
-                )
-            self._langsmith = Client(
-                api_key=langsmith_api_key.get_secret_value(),
-                api_url=self._settings.langsmith_endpoint,
+            self._langsmith = self._new_langsmith_client(
                 hide_inputs=self._settings.langsmith_hide_inputs,
                 hide_outputs=self._settings.langsmith_hide_outputs,
             )
         self._orchestrator = OrchestratorAgent()
         self._patch_store = PatchStore(engine)
+
+    def _new_langsmith_client(
+        self,
+        *,
+        hide_inputs: bool,
+        hide_outputs: bool,
+        anonymizer: Callable[[dict], dict] | None = None,
+    ) -> Client:
+        api_key = self._settings.langsmith_api_key
+        if api_key is None:
+            raise RuntimeError("LangSmith API key is required when tracing is enabled")
+        return Client(
+            api_key=api_key.get_secret_value(),
+            api_url=self._settings.langsmith_endpoint,
+            hide_inputs=hide_inputs,
+            hide_outputs=hide_outputs,
+            anonymizer=anonymizer,
+        )
+
+    def _tracing_client(self, *, source_kind: str) -> Client | None:
+        """What a local review reads is the user's files, so it is never sent."""
+        if source_kind != "local" or self._langsmith is None:
+            return self._langsmith
+        if self._private_langsmith is None:
+            # The anonymizer only ever sees errors: hidden inputs and outputs
+            # are dropped before it is asked.
+            self._private_langsmith = self._new_langsmith_client(
+                hide_inputs=True,
+                hide_outputs=True,
+                anonymizer=_withhold_error_text,
+            )
+        return self._private_langsmith
 
     def execute(self, *, owner_id: UUID, review_id: UUID, dispatch_id: UUID) -> None:
         review_claimed = self._claim_queued_review(
@@ -150,6 +198,13 @@ class ReviewExecutionService:
         selected_review_agents = [
             selected_agent.review_agent for selected_agent in selected_agent_executions
         ]
+        # A review that waited for its computer keeps what already finished.
+        unfinished = [
+            selected_agent
+            for selected_agent in selected_agent_executions
+            if selected_agent.review_agent.status not in _FINISHED_AGENT
+        ]
+        device = self._device_reader(owner_id=owner_id, review=review)
         execution_started_at = time.monotonic()
         trace_metadata = {
             "review_id": str(review_id),
@@ -161,7 +216,7 @@ class ReviewExecutionService:
             with tracing_context(
                 project_name=self._settings.langsmith_project,
                 metadata=trace_metadata,
-                client=self._langsmith,
+                client=self._tracing_client(source_kind=review.source_kind.value),
                 enabled=self._settings.langsmith_tracing,
             ):
                 review_target = ReviewTarget(
@@ -169,10 +224,14 @@ class ReviewExecutionService:
                     source_identifier=review.source_identifier,
                     source_revision=review.source_revision,
                 )
-                with self._open_review_source_access(
-                    owner_id=owner_id,
-                    review=review,
-                ) as repository_access:
+                with (
+                    self._open_review_source_access(
+                        owner_id=owner_id,
+                        review=review,
+                        device=device,
+                    ) as repository_access,
+                    self._open_saved_progress(device) as saver,
+                ):
                     tool_context = ToolExecutionContext(
                         owner_id=owner_id,
                         source_kind=review.source_kind.value,
@@ -183,8 +242,10 @@ class ReviewExecutionService:
                         else None,
                         review_id=review_id,
                         tavily_api_key=self._settings.tavily_api_key,
+                        device=device,
+                        saver=saver,
                     )
-                    for selected_agent in selected_agent_executions:
+                    for selected_agent in unfinished:
                         self._execute_selected_agent(
                             owner_id=owner_id,
                             review=review,
@@ -193,6 +254,10 @@ class ReviewExecutionService:
                             tool_context=tool_context,
                             dispatch_id=dispatch_id,
                         )
+                        if saver is not None:
+                            saver.delete_thread(
+                                thread_id(review_id, selected_agent.review_agent.id)
+                            )
             self._finalize_review_status(owner_id=owner_id, review_id=review_id)
             _log(
                 "review_execution_completed",
@@ -202,6 +267,18 @@ class ReviewExecutionService:
                     (time.monotonic() - execution_started_at) * 1000
                 ),
             )
+        except DeviceUnavailable as error:
+            self._pause_review(owner_id=owner_id, review=review, reason=str(error))
+            return
+        except DeviceSnapshotMissing as error:
+            self._fail_review_and_selected_agents(
+                owner_id=owner_id,
+                review_id=review_id,
+                review_agents=selected_review_agents,
+                failure_code="local_source_changed"
+                if str(error) == "source_changed"
+                else "local_source_snapshot_unavailable",
+            )
         except ExecutionFailure as error:
             self._fail_review_and_selected_agents(
                 owner_id=owner_id,
@@ -209,6 +286,84 @@ class ReviewExecutionService:
                 review_agents=selected_review_agents,
                 failure_code=error.code,
             )
+        if device is not None:
+            device.close()  # The review is over; the desktop can drop its copy.
+
+    def _device_reader(
+        self, *, owner_id: UUID, review: Review
+    ) -> DeviceSourceReader | None:
+        """For a local review whose files are still on the user's computer."""
+        if review.source_kind.value != "local" or review.device_id is None:
+            return None
+        channel = self._channel_factory(
+            self._device_redis(),
+            owner_id=owner_id,
+            device_id=str(review.device_id),
+            review_id=review.id,
+        )
+        return DeviceSourceReader(channel)
+
+    @contextmanager
+    def _open_saved_progress(
+        self, device: DeviceSourceReader | None
+    ) -> Iterator[BaseCheckpointSaver | None]:
+        """Only a review that may have to wait saves its progress."""
+        if device is None:
+            yield None
+            return
+        with open_saver(self._engine) as saver:
+            yield saver
+
+    def _pause_review(self, *, owner_id: UUID, review: Review, reason: str) -> None:
+        with principal_transaction(self._engine, owner_id) as connection:
+            interruptions = connection.execute(
+                sa.select(sa.func.count())
+                .select_from(ReviewAgentAttempt)
+                .where(
+                    ReviewAgentAttempt.owner_id == owner_id,
+                    ReviewAgentAttempt.review_id == review.id,
+                    ReviewAgentAttempt.failure_code == "device_unavailable",
+                )
+            ).scalar_one()
+            give_up = interruptions >= waiting.MAX_INTERRUPTIONS
+            if give_up:
+                fail_review(
+                    connection,
+                    owner_id=owner_id,
+                    review_id=review.id,
+                    failure_code="device_not_responding",
+                )
+            else:
+                connection.execute(
+                    sa.update(Review)
+                    .where(
+                        Review.id == review.id,
+                        Review.owner_id == owner_id,
+                        Review.status == ReviewStatus.RUNNING,
+                    )
+                    .values(status=ReviewStatus.QUEUED, device_wait_since=sa.func.now())
+                )
+                connection.execute(
+                    sa.update(ReviewAgent)
+                    .where(
+                        ReviewAgent.owner_id == owner_id,
+                        ReviewAgent.review_id == review.id,
+                        ReviewAgent.status == ReviewAgentStatus.RUNNING,
+                    )
+                    .values(status=ReviewAgentStatus.ASSIGNED)
+                )
+        if not give_up:
+            waiting.note_wait(
+                self._device_redis(),
+                owner_id=owner_id,
+                device_id=str(review.device_id),
+                review_id=review.id,
+            )
+        _log(
+            "review_execution_gave_up" if give_up else "review_execution_paused",
+            review_id=review.id,
+            reason=reason,
+        )
 
     @contextmanager
     def _open_review_source_access(
@@ -216,6 +371,7 @@ class ReviewExecutionService:
         *,
         owner_id: UUID,
         review: Review,
+        device: DeviceSourceReader | None = None,
     ) -> Iterator[SourceReader | None]:
         """Open a provider reader only for source kinds implemented by execution.
 
@@ -224,7 +380,11 @@ class ReviewExecutionService:
         This prevents a local or GitLab review identifier from being validated as a
         GitHub numeric repository ID before the agent starts.
         """
+        if device is not None:
+            yield device
+            return
         if review.source_kind.value == "local":
+            # Reviews queued before folders stayed on the computer.
             from repository_intelligence.local_source import LocalReviewSourceAccess
 
             try:
@@ -260,7 +420,12 @@ class ReviewExecutionService:
         with principal_transaction(self._engine, owner_id) as connection:
             review = connection.execute(
                 sa.select(Review.status)
-                .where(Review.id == review_id, Review.owner_id == owner_id)
+                .where(
+                    Review.id == review_id,
+                    Review.owner_id == owner_id,
+                    # A waiting review's other queued jobs leave it alone.
+                    Review.device_wait_since.is_(None),
+                )
                 .with_for_update()
             ).scalar_one_or_none()
             if review is not ReviewStatus.QUEUED:
@@ -272,7 +437,10 @@ class ReviewExecutionService:
                     Review.owner_id == owner_id,
                     Review.status == ReviewStatus.QUEUED,
                 )
-                .values(status=ReviewStatus.RUNNING, started_at=sa.func.now())
+                .values(
+                    status=ReviewStatus.RUNNING,
+                    started_at=sa.func.coalesce(Review.started_at, sa.func.now()),
+                )
             )
             if result.rowcount != 1:
                 return False
@@ -340,6 +508,8 @@ class ReviewExecutionService:
             review_agent=review_agent,
         )
         provider_call_started_at = time.monotonic()
+        if tool_context.device is not None:
+            tool_context.device.serving(review_agent.id)
         try:
             runtime_agent = self._build_runtime_agent(
                 owner_id=owner_id,
@@ -412,6 +582,16 @@ class ReviewExecutionService:
                         )
         except sa.exc.SQLAlchemyError:
             raise  # Database outages must reach delivery recovery, not become provider errors.
+        except (DeviceUnavailable, DeviceSnapshotMissing) as error:
+            # About the user's computer, not the model provider.
+            self._close_interrupted_attempt(
+                owner_id=owner_id,
+                attempt_id=attempt_id,
+                failure_code="device_unavailable"
+                if isinstance(error, DeviceUnavailable)
+                else "local_source_unavailable",
+            )
+            raise
         except (CredentialServiceError, ExecutionFailure, ValueError) as error:
             failure_code = (
                 "review_output_invalid"
@@ -676,6 +856,24 @@ class ReviewExecutionService:
         )
         return staged
 
+    def _close_interrupted_attempt(
+        self, *, owner_id: UUID, attempt_id: UUID, failure_code: str
+    ) -> None:
+        """End the attempt only; the review decides what happens to the agent."""
+        with principal_transaction(self._engine, owner_id) as connection:
+            connection.execute(
+                sa.update(ReviewAgentAttempt)
+                .where(
+                    ReviewAgentAttempt.id == attempt_id,
+                    ReviewAgentAttempt.owner_id == owner_id,
+                )
+                .values(
+                    status=ReviewAgentAttemptStatus.FAILED,
+                    failure_code=failure_code,
+                    completed_at=sa.func.now(),
+                )
+            )
+
     def _finish_review_agent_attempt(
         self,
         *,
@@ -723,35 +921,12 @@ class ReviewExecutionService:
         failure_code: str,
     ) -> None:
         with principal_transaction(self._engine, owner_id) as connection:
-            updated = connection.execute(
-                sa.update(Review)
-                .where(
-                    Review.id == review_id,
-                    Review.owner_id == owner_id,
-                    Review.status.in_([ReviewStatus.QUEUED, ReviewStatus.RUNNING]),
-                )
-                .values(status=ReviewStatus.FAILED, completed_at=sa.func.now())
+            fail_review(
+                connection,
+                owner_id=owner_id,
+                review_id=review_id,
+                failure_code=failure_code,
             )
-            if updated.rowcount == 1:
-                connection.execute(
-                    sa.update(ReviewAgent)
-                    .where(
-                        ReviewAgent.owner_id == owner_id,
-                        ReviewAgent.review_id == review_id,
-                    )
-                    .values(
-                        status=ReviewAgentStatus.FAILED,
-                        error_reason=failure_code,
-                        completed_at=sa.func.now(),
-                    )
-                )
-                create_notification(
-                    connection,
-                    owner_id=owner_id,
-                    event_type=NotificationEventType.REVIEW_FAILED,
-                    dedupe_key=f"review:{review_id}:failed",
-                    review_id=review_id,
-                )
         _log(
             "review_execution_failed",
             review_id=review_id,

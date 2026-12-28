@@ -19,8 +19,9 @@ import {
 } from "@/components/ui/breadcrumb"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { toast } from "@/components/ui/toast"
 import { useProject } from "@/hooks/use-projects"
-import { useReview } from "@/hooks/use-reviews"
+import { useCancelReview, useReview } from "@/hooks/use-reviews"
 import type { Review } from "@/lib/api"
 
 function displaySourceKind(kind: "github" | "local") {
@@ -45,6 +46,9 @@ const reviewStatusDescriptions = {
   failed: "This review could not be completed.",
   cancelled: "This review was cancelled before it finished.",
 }
+
+const waitingForDeviceDescription =
+  "This review is paused. Open Trace on the computer that holds this folder to continue it."
 
 const reviewStatusBadgeBaseClassName = "h-auto rounded-sm px-1.5 py-0.5 text-sm font-semibold"
 
@@ -72,6 +76,7 @@ export function ReviewDetailsPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const review = useReview(reviewId)
+  const cancelReview = useCancelReview()
   const project = useProject(review.data?.project_id)
   const activeTab =
     searchParams.get("tab") === "findings" ? "findings" : "overview"
@@ -154,17 +159,40 @@ export function ReviewDetailsPage() {
                   {reviewLabel}
                 </h1>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  {reviewStatusDescriptions[review.data.status]}
+                  {review.data.waiting_for_device
+                    ? waitingForDeviceDescription
+                    : reviewStatusDescriptions[review.data.status]}
                 </p>
               </div>
-              <Button
-                type="button"
-                onClick={() =>
-                  navigate(`/projects/${review.data.project_id}?startReview=1`)
-                }
-              >
-                Start another review
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                {review.data.waiting_for_device ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={cancelReview.isPending}
+                    onClick={() =>
+                      cancelReview.mutate(review.data.id, {
+                        onError: () =>
+                          toast.add({
+                            type: "error",
+                            title: "Review could not be cancelled",
+                            description: "Try again.",
+                          }),
+                      })
+                    }
+                  >
+                    Cancel review
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  onClick={() =>
+                    navigate(`/projects/${review.data.project_id}?startReview=1`)
+                  }
+                >
+                  Start another review
+                </Button>
+              </div>
             </div>
 
             {review.data.warnings?.includes("remediation_generation_incomplete") ? (
@@ -185,7 +213,9 @@ export function ReviewDetailsPage() {
                   <Badge
                     className={`${reviewStatusBadgeBaseClassName} ${reviewStatusBadgeClassName(review.data.status)}`}
                   >
-                    {reviewStatusLabel(review.data.status)}
+                    {review.data.waiting_for_device
+                      ? "Waiting for your computer"
+                      : reviewStatusLabel(review.data.status)}
                   </Badge>
                 </dd>
               </div>

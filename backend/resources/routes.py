@@ -139,7 +139,6 @@ def install_resource_routes(
         return ReviewService(
             get_engine(),
             repository_service=repository_service(),
-            snapshot_cipher=credential_cipher_from_settings(settings),
         )
 
     @lru_cache

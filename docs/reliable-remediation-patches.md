@@ -67,7 +67,7 @@ python -m remediations.migrate_patches --owner OWNER_UUID --limit 100 --apply
 The first command is a dry run. The second encrypts valid exact patches and marks
 invalid patches unavailable. Neither calls a model, retries a review, rewrites
 redacted anchors, nor changes existing applied/rejected history. Validation can
-read the pinned GitHub revision or an uploaded local snapshot.
+read the pinned GitHub revision or a local snapshot stored by an earlier release.
 
 Shared Git/desktop/preview regression fixtures live in
 `frontend/src/components/findings/fixtures/reliable-patches.json`. Patch validity

@@ -1,10 +1,8 @@
-"""Revision binding, encrypted local upload, and owner isolation."""
+"""Revision binding, stored local copies, and owner isolation."""
 
 import base64
-import hashlib
-import json
 import os
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -26,115 +24,62 @@ from reviews.models import Review
 pytestmark = pytest.mark.integration
 
 
-def _digest(path: str, content: bytes) -> str:
-    digest = hashlib.sha256(b"trace-local-source-snapshot\0v1\0")
-    digest.update(b"F")
-    digest.update(len(path.encode()).to_bytes(8, "big"))
-    digest.update(path.encode())
-    digest.update(hashlib.sha256(content).digest())
-    return digest.hexdigest()
-
-
-def test_local_upload_is_encrypted_revision_bound_and_owner_scoped(
+def test_a_copy_uploaded_by_an_earlier_release_stays_readable_by_its_owner(
     account_pair,
     local_project_factory,
     agent_factory,
+    review_factory,
     integration_engine,
     integration_settings,
 ) -> None:
     owner, other = account_pair
     project = local_project_factory(owner)
     agent = agent_factory(owner)
+    review_id = UUID(review_factory(owner, project, [agent["id"]])["id"])
     content = b"export function POST() { return eval(input); }\n"
-    revision = _digest("route.ts", content)
-    response = owner.request(
-        "POST",
-        "/api/v1/reviews",
-        headers={"Idempotency-Key": "intelligence-local-upload"},
-        json={
-            "project_id": project["id"],
-            "agent_ids": [agent["id"]],
-            "local_source_snapshot": {
-                "source_id": project["_local_source_id"],
-                "integrity_algorithm": "sha256-directory-manifest-v1",
-                "digest": revision,
-            },
-            "local_source_upload": {
-                "digest": revision,
-                "entries": [
-                    {
-                        "path": "route.ts",
-                        "directory": False,
-                        "content_base64": base64.b64encode(content).decode(),
-                    }
-                ],
-            },
-        },
+    revision = "a" * 64
+    cipher = credential_cipher_from_settings(integration_settings)
+    # Stored the way the server used to store an upload.
+    encrypted = cipher.encrypt_json(
+        {"files": {"route.ts": base64.b64encode(content).decode("ascii")}},
+        credential_id=review_id,
+        owner_id=owner.user_id,
+        provider="local",
+        credential_kind="review_snapshot",
     )
-    assert response.status_code == 202, response.text
-    review_id = UUID(response.json()["id"])
-    reused = owner.request(
-        "POST",
-        "/api/v1/reviews",
-        headers={"Idempotency-Key": "intelligence-local-upload-second"},
-        json=json.loads(response.request.content),
-    )
-    assert reused.status_code == 202, reused.text
+    with principal_transaction(integration_engine, owner.user_id) as connection:
+        connection.execute(
+            sa.insert(models.local_source).values(
+                review_id=review_id,
+                owner_id=owner.user_id,
+                source_revision=revision,
+                ciphertext=encrypted.ciphertext,
+                nonce=encrypted.nonce,
+                key_version=encrypted.key_version,
+                encryption_provider=encrypted.encryption_provider,
+                key_reference=encrypted.key_reference,
+            )
+        )
+
     reader = LocalReviewSourceAccess.open(
         engine=integration_engine,
         owner_id=owner.user_id,
         review_id=review_id,
         revision=revision,
-        cipher=credential_cipher_from_settings(integration_settings),
+        cipher=cipher,
     )
     assert reader.read_file(path="route.ts", log_context=None) == content.decode()
-    with pytest.raises(ValueError, match="local_source_snapshot_unavailable"):
-        LocalReviewSourceAccess.open(
-            engine=integration_engine,
-            owner_id=owner.user_id,
-            review_id=review_id,
-            revision="0" * 64,
-            cipher=credential_cipher_from_settings(integration_settings),
-        )
-    with principal_transaction(integration_engine, owner.user_id) as connection:
-        snapshot_id = connection.execute(
-            sa.select(Review.intelligence_snapshot_id).where(Review.id == review_id)
-        ).scalar_one()
-        assert snapshot_id is not None
-        second_snapshot_id = connection.execute(
-            sa.select(Review.intelligence_snapshot_id).where(
-                Review.id == UUID(reused.json()["id"])
+    with pytest.raises(ReviewSourceFileError, match="path_not_found"):
+        reader.read_file(path="missing.ts", log_context=None)
+    for owner_id, asked in ((owner.user_id, "0" * 64), (other.user_id, revision)):
+        with pytest.raises(ValueError, match="local_source_snapshot_unavailable"):
+            LocalReviewSourceAccess.open(
+                engine=integration_engine,
+                owner_id=owner_id,
+                review_id=review_id,
+                revision=asked,
+                cipher=cipher,
             )
-        ).scalar_one()
-        assert second_snapshot_id == snapshot_id
-        snapshot = (
-            connection.execute(
-                sa.select(models.snapshot).where(models.snapshot.c.id == snapshot_id)
-            )
-            .mappings()
-            .one()
-        )
-        assert snapshot["source_revision"] == revision
-        assert snapshot["status"] == "ready"
-        surfaces = select_agent_surfaces(
-            connection,
-            owner_id=owner.user_id,
-            snapshot_id=snapshot_id,
-            specialty="security",
-            project_category="productivity",
-        )
-        assert len(surfaces) == 1
-        assert "route.ts" in surfaces[0]
-        blob = (
-            connection.execute(
-                sa.select(models.local_source).where(
-                    models.local_source.c.review_id == review_id
-                )
-            )
-            .mappings()
-            .one()
-        )
-        assert content not in blob["ciphertext"]
     with (
         pytest.raises(sa.exc.DBAPIError),
         principal_transaction(integration_engine, owner.user_id) as connection,
@@ -142,107 +87,8 @@ def test_local_upload_is_encrypted_revision_bound_and_owner_scoped(
         connection.execute(
             sa.update(Review)
             .where(Review.id == review_id)
-            .values(intelligence_snapshot_id=None)
+            .values(intelligence_snapshot_id=uuid4())
         )
-    with principal_transaction(integration_engine, other.user_id) as connection:
-        assert (
-            connection.execute(
-                sa.select(models.local_source).where(
-                    models.local_source.c.review_id == review_id
-                )
-            ).first()
-            is None
-        )
-
-
-def _manifest_digest(files: dict[str, bytes], directories: tuple[str, ...]) -> str:
-    records = [(path, True, None) for path in directories] + [
-        (path, False, hashlib.sha256(content).digest())
-        for path, content in files.items()
-    ]
-    digest = hashlib.sha256(b"trace-local-source-snapshot\0v1\0")
-    for path, directory, content_digest in sorted(records):
-        digest.update(b"D" if directory else b"F")
-        digest.update(len(path.encode()).to_bytes(8, "big"))
-        digest.update(path.encode())
-        if content_digest is not None:
-            digest.update(content_digest)
-    return digest.hexdigest()
-
-
-def test_oversized_and_binary_local_files_are_verified_but_not_stored(
-    account_pair,
-    local_project_factory,
-    agent_factory,
-    integration_engine,
-    integration_settings,
-) -> None:
-    owner, _ = account_pair
-    project = local_project_factory(owner)
-    agent = agent_factory(owner)
-    text = b"export const value = 1;\n"
-    large = b"x" * 300_000
-    image = b"\x89PNG\x00\x01"
-    revision = _manifest_digest(
-        {"src/value.ts": text, "dist/bundle.js": large, "logo.png": image},
-        directories=("dist", "src"),
-    )
-
-    def request(key: str, large_sha256: str):
-        return owner.request(
-            "POST",
-            "/api/v1/reviews",
-            headers={"Idempotency-Key": key},
-            json={
-                "project_id": project["id"],
-                "agent_ids": [agent["id"]],
-                "local_source_snapshot": {
-                    "source_id": project["_local_source_id"],
-                    "integrity_algorithm": "sha256-directory-manifest-v1",
-                    "digest": revision,
-                },
-                "local_source_upload": {
-                    "digest": revision,
-                    "entries": [
-                        {"path": "dist", "directory": True, "content_base64": None},
-                        {"path": "src", "directory": True, "content_base64": None},
-                        {
-                            "path": "dist/bundle.js",
-                            "directory": False,
-                            "content_sha256": large_sha256,
-                        },
-                        {
-                            "path": "logo.png",
-                            "directory": False,
-                            "content_sha256": hashlib.sha256(image).hexdigest(),
-                        },
-                        {
-                            "path": "src/value.ts",
-                            "directory": False,
-                            "content_base64": base64.b64encode(text).decode(),
-                        },
-                    ],
-                },
-            },
-        )
-
-    # A hash that does not match what the digest was computed from is rejected.
-    forged = request("oversized-forged-hash", hashlib.sha256(b"other").hexdigest())
-    assert forged.status_code == 409, forged.text
-
-    accepted = request("oversized-verified", hashlib.sha256(large).hexdigest())
-    assert accepted.status_code == 202, accepted.text
-    reader = LocalReviewSourceAccess.open(
-        engine=integration_engine,
-        owner_id=owner.user_id,
-        review_id=UUID(accepted.json()["id"]),
-        revision=revision,
-        cipher=credential_cipher_from_settings(integration_settings),
-    )
-    assert reader.read_file(path="src/value.ts", log_context=None) == text.decode()
-    for path in ("dist/bundle.js", "logo.png"):
-        with pytest.raises(ReviewSourceFileError, match="path_not_found"):
-            reader.read_file(path=path, log_context=None)
 
 
 def test_github_worker_analyzes_pinned_commit_without_a_model(
@@ -429,6 +275,13 @@ def test_analysis_is_persisted_in_batches_with_its_relationships_intact(
                 models.snapshot.c.id == snapshot_id
             )
         ).scalar_one()
+        surfaces = select_agent_surfaces(
+            connection,
+            owner_id=owner.user_id,
+            snapshot_id=snapshot_id,
+            specialty="security",
+            project_category="productivity",
+        )
 
     # Many rows, but one statement per table rather than one per row.
     assert len(pack.facts) > 30 and len(pack.edges) == 30
@@ -441,6 +294,7 @@ def test_analysis_is_persisted_in_batches_with_its_relationships_intact(
     assert len(edges) == len(pack.edges)
     assert {hit["rule_id"] for hit in hits} == {"python.dynamic_execution"}
     assert status == "ready"
+    assert any("src/risky.py" in surface for surface in surfaces)
     # Every edge still joins a fact of the importing file to one of the imported file.
     facts_by_id = {fact["id"]: fact for fact in facts}
     for edge in edges:

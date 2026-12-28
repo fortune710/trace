@@ -8,15 +8,16 @@ use std::{
 #[cfg(test)]
 use std::sync::{Mutex, OnceLock};
 
-use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_fs::FsExt;
-use walkdir::WalkDir;
 
-use crate::granted_folders::GrantedFolders;
+use crate::{
+    granted_folders::GrantedFolders,
+    review_files::{SNAPSHOTS_DIRECTORY, is_copy_id},
+};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,8 +29,6 @@ pub enum FolderPickerErrorCode {
     Unreadable,
     ValidationFailed,
     SnapshotFailed,
-    SnapshotUploadTooLarge,
-    SnapshotTooManyEntries,
     SnapshotFolderUnreadable,
     SnapshotAccessNotGranted,
     SnapshotSymlink,
@@ -67,110 +66,6 @@ pub struct NativeFolderValidation {
 pub struct NativeSourceSnapshot {
     pub integrity_algorithm: String,
     pub digest: String,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct NativeStoredSourceSnapshot {
-    pub snapshot_id: String,
-    pub integrity_algorithm: String,
-    pub digest: String,
-    pub upload: NativeLocalSourceUpload,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct NativeLocalSourceEntry {
-    path: String,
-    directory: bool,
-    content_base64: Option<String>,
-    // Oversized and binary files are verified by content hash and never uploaded.
-    content_sha256: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct NativeLocalSourceUpload {
-    digest: String,
-    entries: Vec<NativeLocalSourceEntry>,
-}
-
-const MAX_UPLOADED_FILE_BYTES: u64 = 256_000;
-const MAX_UPLOADED_TOTAL_BYTES: usize = 5_000_000;
-
-/// Git's heuristic plus UTF-8: reviewers can only read UTF-8 text.
-fn is_binary(bytes: &[u8]) -> bool {
-    bytes.contains(&0) || std::str::from_utf8(bytes).is_err()
-}
-
-fn hex_digest(digest: &[u8; 32]) -> String {
-    digest.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn snapshot_upload(
-    root: &Path,
-    digest: &str,
-) -> Result<NativeLocalSourceUpload, FolderPickerError> {
-    let mut entries = Vec::new();
-    let mut total = 0;
-    for entry in WalkDir::new(root).follow_links(false) {
-        let entry = entry.map_err(|_| snapshot_error())?;
-        if entry.path() == root {
-            continue;
-        }
-        if entries.len() == 3000 {
-            return Err(FolderPickerError {
-                code: FolderPickerErrorCode::SnapshotTooManyEntries,
-            });
-        }
-        if entry.file_type().is_symlink() {
-            return Err(snapshot_error());
-        }
-        let path = entry
-            .path()
-            .strip_prefix(root)
-            .map_err(|_| snapshot_error())?
-            .to_str()
-            .ok_or_else(snapshot_error)?
-            .replace('\\', "/");
-        if !is_safe_relative_path(&path) {
-            return Err(snapshot_error());
-        }
-        let directory = entry.file_type().is_dir();
-        let mut content_base64 = None;
-        let mut content_sha256 = None;
-        if !directory {
-            if !entry.file_type().is_file() {
-                return Err(snapshot_error());
-            }
-            let length = entry.metadata().map_err(|_| snapshot_error())?.len();
-            if length > MAX_UPLOADED_FILE_BYTES {
-                content_sha256 = Some(hex_digest(&digest_file(entry.path())?));
-            } else {
-                let bytes = fs::read(entry.path()).map_err(|_| snapshot_error())?;
-                if is_binary(&bytes) {
-                    content_sha256 = Some(sha256_hex(&bytes));
-                } else {
-                    total += bytes.len();
-                    if total > MAX_UPLOADED_TOTAL_BYTES {
-                        return Err(FolderPickerError {
-                            code: FolderPickerErrorCode::SnapshotUploadTooLarge,
-                        });
-                    }
-                    content_base64 = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
-                }
-            }
-        }
-        entries.push(NativeLocalSourceEntry {
-            path,
-            directory,
-            content_base64,
-            content_sha256,
-        });
-    }
-    entries.sort_by(|left, right| left.path.cmp(&right.path));
-    Ok(NativeLocalSourceUpload {
-        digest: digest.to_owned(),
-        entries,
-    })
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -498,7 +393,7 @@ fn copy_source_snapshot(
     Ok(copied)
 }
 
-fn is_safe_relative_path(path: &str) -> bool {
+pub(crate) fn is_safe_relative_path(path: &str) -> bool {
     if cfg!(windows)
         && (path.chars().any(|value| "<>:\"|?*".contains(value))
             || path
@@ -1149,43 +1044,41 @@ pub fn capture_local_source_snapshot(
     capture_snapshot(Path::new(&canonical_path))
 }
 
-#[tauri::command]
-pub fn create_local_review_snapshot(
-    app: tauri::AppHandle,
-    canonical_path: String,
-    snapshot_id: String,
-) -> Result<NativeStoredSourceSnapshot, FolderPickerError> {
-    if snapshot_id.is_empty()
-        || snapshot_id.len() > 128
-        || !snapshot_id
-            .chars()
-            .all(|character| character.is_ascii_alphanumeric() || character == '-')
-    {
+/// Copies a granted folder into the app's data, so a review reads files that do
+/// not change under it.
+fn copy_for_review(
+    app: &tauri::AppHandle,
+    canonical_path: &str,
+    snapshot_id: &str,
+) -> Result<(PathBuf, NativeSourceSnapshot), FolderPickerError> {
+    if !is_copy_id(snapshot_id) {
         return Err(snapshot_error());
     }
     let app_data = app.path().app_data_dir().map_err(|_| snapshot_error())?;
-    let source_root = fs::canonicalize(&canonical_path)
+    let source_root = fs::canonicalize(canonical_path)
         .map_err(|_| snapshot_failure(FolderPickerErrorCode::SnapshotFolderUnreadable))?;
     if !app.fs_scope().is_allowed(&source_root) {
         return Err(snapshot_failure(
             FolderPickerErrorCode::SnapshotAccessNotGranted,
         ));
     }
-    let destination = app_data.join("local-review-snapshots").join(&snapshot_id);
-    let snapshot = copy_source_snapshot(Path::new(&canonical_path), &destination)?;
-    let upload = match snapshot_upload(&destination, &snapshot.digest) {
-        Ok(upload) => upload,
-        Err(error) => {
-            let _ = fs::remove_dir_all(&destination);
-            return Err(error);
-        }
-    };
-    Ok(NativeStoredSourceSnapshot {
-        snapshot_id,
-        integrity_algorithm: snapshot.integrity_algorithm,
-        digest: snapshot.digest,
-        upload,
+    let destination = app_data.join(SNAPSHOTS_DIRECTORY).join(snapshot_id);
+    let snapshot = copy_source_snapshot(Path::new(canonical_path), &destination)?;
+    Ok((destination, snapshot))
+}
+
+/// The copy a review reads from, without sending anything anywhere.
+#[tauri::command]
+pub async fn create_local_review_copy(
+    app: tauri::AppHandle,
+    canonical_path: String,
+    snapshot_id: String,
+) -> Result<NativeSourceSnapshot, FolderPickerError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        copy_for_review(&app, &canonical_path, &snapshot_id).map(|(_, snapshot)| snapshot)
     })
+    .await
+    .map_err(|_| snapshot_error())?
 }
 
 fn verify_executable_patch(
@@ -1400,110 +1293,6 @@ mod tests {
         for path in [".agents", ".github/skills", "dist", "app/secret.log"] {
             assert!(!destination.join(path).exists(), "{path}");
         }
-    }
-
-    #[test]
-    fn snapshot_upload_is_relative_sorted_and_bounded() {
-        let root = temporary_directory();
-        fs::create_dir_all(root.join("src")).unwrap();
-        fs::write(root.join("src/a.ts"), b"const value = 1;\n").unwrap();
-        let snapshot = capture_snapshot(&root).unwrap();
-        let upload = super::snapshot_upload(&root, &snapshot.digest).unwrap();
-        assert_eq!(upload.digest, snapshot.digest);
-        assert_eq!(upload.entries.len(), 2);
-        assert_eq!(upload.entries[0].path, "src");
-        assert!(upload.entries[0].directory);
-        assert_eq!(upload.entries[1].path, "src/a.ts");
-        assert_eq!(
-            base64::Engine::decode(
-                &base64::engine::general_purpose::STANDARD,
-                upload.entries[1].content_base64.as_ref().unwrap()
-            )
-            .unwrap(),
-            b"const value = 1;\n"
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn snapshot_upload_sends_oversized_and_binary_files_as_hashes_only() {
-        use super::{encode_record, sha256_hex};
-        use sha2::{Digest, Sha256};
-        let root = temporary_directory();
-        fs::write(root.join("a.ts"), b"const value = 1;\n").unwrap();
-        fs::write(root.join("large.txt"), vec![b'x'; 256_001]).unwrap();
-        fs::write(root.join("logo.png"), [0x89, b'P', b'N', b'G', 0, 1, 2]).unwrap();
-        fs::write(root.join("latin1.txt"), [b'c', b'a', b'f', 0xe9]).unwrap();
-        let snapshot = capture_snapshot(&root).unwrap();
-
-        let upload = super::snapshot_upload(&root, &snapshot.digest).unwrap();
-
-        let entry = |path: &str| {
-            upload
-                .entries
-                .iter()
-                .find(|item| item.path == path)
-                .unwrap()
-        };
-        assert!(entry("a.ts").content_base64.is_some());
-        assert!(entry("a.ts").content_sha256.is_none());
-        for (path, bytes) in [
-            ("large.txt", vec![b'x'; 256_001]),
-            ("logo.png", vec![0x89, b'P', b'N', b'G', 0, 1, 2]),
-            ("latin1.txt", vec![b'c', b'a', b'f', 0xe9]),
-        ] {
-            // Nothing is uploaded for these files, but their hash is preserved.
-            assert!(entry(path).content_base64.is_none(), "{path}");
-            assert_eq!(
-                entry(path).content_sha256.as_deref(),
-                Some(sha256_hex(&bytes).as_str()),
-                "{path}"
-            );
-        }
-
-        // The backend recomputes the manifest digest from these entries alone.
-        let mut hasher = Sha256::new();
-        hasher.update(b"trace-local-source-snapshot\0v1\0");
-        for item in &upload.entries {
-            let content_digest = if item.directory {
-                None
-            } else if let Some(encoded) = &item.content_base64 {
-                let bytes =
-                    base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded)
-                        .unwrap();
-                Some(Sha256::digest(bytes).into())
-            } else {
-                let hex = item.content_sha256.as_ref().unwrap();
-                let mut digest = [0_u8; 32];
-                for (index, byte) in digest.iter_mut().enumerate() {
-                    *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16).unwrap();
-                }
-                Some(digest)
-            };
-            encode_record(
-                &mut hasher,
-                if item.directory { b'D' } else { b'F' },
-                &item.path,
-                content_digest,
-            );
-        }
-        assert_eq!(format!("{:x}", hasher.finalize()), snapshot.digest);
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn snapshot_upload_still_bounds_the_total_uploaded_text() {
-        let root = temporary_directory();
-        for index in 0..21 {
-            fs::write(root.join(format!("file{index}.txt")), vec![b'x'; 250_000]).unwrap();
-        }
-        let snapshot = capture_snapshot(&root).unwrap();
-        let error = super::snapshot_upload(&root, &snapshot.digest).unwrap_err();
-        assert!(matches!(
-            error.code,
-            FolderPickerErrorCode::SnapshotUploadTooLarge
-        ));
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

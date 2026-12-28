@@ -7,6 +7,8 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
+_DEVICE_ID = "00000000-0000-4000-8000-00000000000d"
+
 
 def _local_snapshot(project: dict[str, object]) -> dict[str, str]:
     return {
@@ -120,6 +122,7 @@ def test_review_rejects_foreign_project_and_foreign_agent(
             "project_id": owner_project["id"],
             "agent_ids": [foreign_agent["id"]],
             "local_source_snapshot": _local_snapshot(owner_project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": str(UUID(int=2))},
     )
@@ -140,6 +143,7 @@ def test_review_submission_validates_request_source_state_and_idempotency(
         "project_id": project["id"],
         "agent_ids": [first_agent["id"], second_agent["id"]],
         "local_source_snapshot": _local_snapshot(project),
+        "device_id": _DEVICE_ID,
     }
 
     missing_key = owner.request("POST", "/api/v1/reviews", json=body)
@@ -197,6 +201,7 @@ def test_review_submission_validates_request_source_state_and_idempotency(
             "project_id": project["id"],
             "agent_ids": [second_agent["id"], first_agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "review-submission"},
     )
@@ -210,6 +215,7 @@ def test_review_submission_validates_request_source_state_and_idempotency(
             "project_id": project["id"],
             "agent_ids": [first_agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "review-submission"},
     )
@@ -222,6 +228,7 @@ def test_review_submission_validates_request_source_state_and_idempotency(
             "project_id": project["id"],
             "agent_ids": [first_agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "review-submission-2"},
     )
@@ -253,6 +260,7 @@ def test_review_submission_rejects_missing_resources_and_unusable_owned_state(
             "project_id": project["id"],
             "agent_ids": [str(uuid4())],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "missing-agent"},
     )
@@ -291,6 +299,7 @@ def test_review_submission_rejects_missing_resources_and_unusable_owned_state(
             "project_id": project["id"],
             "agent_ids": [agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "disabled-agent"},
     )
@@ -306,6 +315,7 @@ def test_review_submission_rejects_missing_resources_and_unusable_owned_state(
             "project_id": project["id"],
             "agent_ids": [replacement_agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "archived-project"},
     )
@@ -330,6 +340,7 @@ def test_review_validation_uses_project_then_requested_agent_order_without_write
             "project_id": project["id"],
             "agent_ids": [foreign_agent["id"], missing_agent],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "foreign-before-missing"},
     )
@@ -344,6 +355,7 @@ def test_review_validation_uses_project_then_requested_agent_order_without_write
             "project_id": project["id"],
             "agent_ids": [missing_agent, foreign_agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": "missing-before-foreign"},
     )
@@ -417,6 +429,7 @@ def test_review_response_never_exposes_submission_secret_or_local_path(
             "project_id": project["id"],
             "agent_ids": [agent["id"]],
             "local_source_snapshot": _local_snapshot(project),
+            "device_id": _DEVICE_ID,
         },
         headers={"Idempotency-Key": raw_key},
     )

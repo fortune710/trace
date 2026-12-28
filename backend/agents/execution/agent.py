@@ -21,9 +21,12 @@ from langchain.agents.structured_output import (
 )
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel, Field, SecretStr, ValidationError
 
+from agents.execution import local_model
+from agents.execution.checkpoint import LocalContentMiddleware, thread_id
 from agents.execution.diagnostics import schema_error_fields
 from agents.execution.patches import (
     GeneratedPatch,
@@ -35,6 +38,7 @@ from agents.execution.review_focus import coverage_instructions
 from agents.execution.tools import (
     FINDING_EVIDENCE_MARKDOWN_INSTRUCTIONS,
     FINDING_PLAIN_LANGUAGE_INSTRUCTIONS,
+    LOCAL_ONLY_TOOLS,
     REPOSITORY_REVIEW_TOOLS,
     ToolExecutionContext,
 )
@@ -44,6 +48,7 @@ from auth.errors import (
     ProviderUnavailable,
     RepositoryNotFound,
 )
+from device_bridge.relay import DeviceSnapshotMissing, DeviceUnavailable
 from external_repositories.service import ReviewSourceFileError
 
 type ToolDefinition = BaseTool | Callable[..., Any] | dict[str, Any]
@@ -192,6 +197,8 @@ class DiffAgent:
                     )
                 intents = PatchIntentBatch.model_validate(structured)
                 patch = generate_patch(intents=intents, context=tool_context)
+            except (DeviceUnavailable, DeviceSnapshotMissing):
+                raise  # The review waits or fails; the patch did not.
             except PatchGenerationError as exc:
                 error = exc
             except StructuredOutputError as exc:
@@ -366,16 +373,43 @@ class Agent:
             f"- immutable revision: {review_target.source_revision}\n\n"
             "Inspect this target with your approved tools before returning findings."
         )
+        tools = list(self.tools)
+        if review_target.source_kind == "local":
+            tools.extend(LOCAL_ONLY_TOOLS)
+        saver = tool_context.saver
+        saving: dict[str, Any] = {}
+        if saver is not None:
+            saving = {"checkpointer": saver, "middleware": [LocalContentMiddleware()]}
         review_agent = create_agent(
             model=self._model(),
-            tools=list(self.tools),
+            tools=tools,
             system_prompt=system_prompt,
             response_format=ReviewFindingBatch,
             context_schema=ToolExecutionContext,
+            **saving,
         )
-        result = review_agent.invoke(
-            {"messages": [HumanMessage(content=human_message)]},
+        inputs: dict[str, Any] | None = {
+            "messages": [HumanMessage(content=human_message)]
+        }
+        options: dict[str, Any] = {}
+        if saver is not None:
+            # Named explicitly, so that the outer review graph does not choose a
+            # new place each run.
+            config: RunnableConfig = {
+                "configurable": {
+                    "thread_id": thread_id(
+                        tool_context.review_id, tool_context.review_agent_id
+                    ),
+                    "checkpoint_ns": "",
+                }
+            }
+            options = {"config": config, "durability": "sync"}
+            if review_agent.get_state(config).values:
+                inputs = None  # Carry on from where it stopped.
+        result: dict[str, Any] = review_agent.invoke(  # type: ignore[assignment]
+            inputs,  # type: ignore[arg-type]
             context=tool_context,
+            **options,
         )
         structured_response = result.get("structured_response")
         if structured_response is None:
@@ -388,6 +422,8 @@ class Agent:
     def _model(self):
         api_key = self._provider_api_key()
         if self.provider == "openai":
+            if local_model.is_enabled():
+                return local_model.chat_model(api_key)
             from langchain_openai import ChatOpenAI
 
             return ChatOpenAI(model=self.model, api_key=api_key)

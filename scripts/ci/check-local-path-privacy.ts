@@ -67,4 +67,38 @@ for (const relativePath of productionFrontendFiles) {
   )
 }
 
+// A local folder stays on its computer: a review request names it by fingerprint.
+const apiTypes = await source("frontend/src/lib/api.ts")
+const reviewRequest = apiTypes.slice(
+  apiTypes.indexOf("export type ReviewCreate = {"),
+  apiTypes.indexOf("export type FindingSeverity"),
+)
+assert.match(reviewRequest, /device_id/)
+assert.doesNotMatch(
+  reviewRequest,
+  /upload|entries|content/,
+  "a review request must not carry folder contents",
+)
+assert.doesNotMatch(
+  nativePicker,
+  /create_local_review_snapshot|content_base64/,
+  "native code must not export folder contents for upload",
+)
+
+// What answers the server knows copies by id, never by the folder they came from.
+for (const relativePath of [
+  "frontend/src/lib/device-tools/service.ts",
+  "frontend/src/lib/device-tools/listeners.ts",
+  "frontend/src/lib/device-tools/protocol.ts",
+  "frontend/src/lib/device-tools/bridge.ts",
+  "frontend/src/lib/device-tools/desktop.ts",
+  "frontend/src/lib/device-tools/review-copies.ts",
+]) {
+  assert.doesNotMatch(
+    await source(relativePath),
+    /canonicalPath|canonical_path/,
+    `${relativePath} must not handle local paths`,
+  )
+}
+
 console.log("desktop local-path privacy scan passed")

@@ -132,3 +132,8 @@
     @apply font-sans;
     }
 }
+
+/* The local review notice floats over the page, so leave room to scroll past it. */
+body:has([data-slot="device-notice"]) [data-slot="sidebar-inset"] > main {
+  padding-bottom: 6rem;
+}

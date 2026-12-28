@@ -2,10 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 
 import { useRuntimeEnvironment } from "@/hooks/use-runtime-environment"
 import { useSession } from "@/hooks/use-session"
-import {
-  createLocalReviewSnapshot,
-  localSourceIdentityHash,
-} from "@/lib/local-source-snapshot"
+import { desktopReviews } from "@/lib/device-tools/desktop"
+import { localSourceIdentityHash } from "@/lib/local-source-snapshot"
 import { getLocalProjectsDatabase } from "@/lib/local-projects-database"
 import {
   ApiError,
@@ -46,6 +44,12 @@ export function useProjectReviews(projectId: string | null, page: number) {
   })
 }
 
+type ProvisionedProject = {
+  projectId: string
+  canonicalPath: string
+  sourceId: string
+}
+
 type CreateReviewInput = {
   project: Project
   agentIds: string[]
@@ -55,7 +59,7 @@ async function provisionLocalProject(
   project: Project,
   accountId: string,
   enterStage: (stage: ReviewStartStage) => void,
-): Promise<{ projectId: string; canonicalPath: string; sourceId: string }> {
+): Promise<ProvisionedProject> {
   if (!project.local_source_id) {
     throw new ReviewStartError(
       "local_source_missing",
@@ -114,6 +118,82 @@ async function provisionLocalProject(
   }
 }
 
+/**
+ * Copies the folder, then asks for the review. Only the copy's fingerprint and
+ * this computer's id are sent; the copy answers the review's questions.
+ */
+async function startLocalReview({
+  localProject,
+  localProjectId,
+  accountId,
+  agentIds,
+  enterStage,
+}: {
+  localProject: ProvisionedProject
+  localProjectId: string
+  accountId: string
+  agentIds: string[]
+  enterStage: (stage: ReviewStartStage) => void
+}) {
+  const reviews = desktopReviews()
+  reviews.setAccount(accountId)
+  enterStage("snapshot")
+  const copy = await reviews.device.prepare(localProject.canonicalPath)
+  // Before the request, so an early question waits for the copy to be recorded.
+  const pending = reviews.service.beginReview()
+  let createdId: string | undefined
+
+  try {
+    enterStage("submit")
+    const review = await reviewsApi.create(
+      {
+        project_id: localProject.projectId,
+        agent_ids: agentIds,
+        local_source_snapshot: {
+          source_id: localProject.sourceId,
+          integrity_algorithm: copy.integrityAlgorithm,
+          digest: copy.digest,
+        },
+        device_id: copy.deviceId,
+      },
+      crypto.randomUUID(),
+    )
+    createdId = review.id
+    enterStage("local_record_update")
+    await pending.commit({
+      reviewId: review.id,
+      snapshotId: copy.snapshotId,
+      digest: copy.digest,
+      projectId: localProjectId,
+    })
+    void reviews.device.buildMap(accountId, copy)
+    return review
+  } catch (error) {
+    pending.abort()
+    // A review this computer cannot answer would only wait and then fail.
+    if (createdId) {
+      await reviewsApi.cancel(createdId).catch(() => undefined)
+    }
+    await reviews.device.discard(copy.snapshotId)
+    throw error
+  }
+}
+
+export function useCancelReview() {
+  const queryClient = useQueryClient()
+  const runtime = useRuntimeEnvironment()
+
+  return useMutation({
+    mutationFn: (reviewId: string) => reviewsApi.cancel(reviewId),
+    onSuccess: async (_review, reviewId) => {
+      if (runtime.isTauri) {
+        await desktopReviews().service.reviewOver(reviewId)
+      }
+      await queryClient.invalidateQueries({ queryKey: reviewsQueryKey })
+    },
+  })
+}
+
 export function useCreateReview() {
   const queryClient = useQueryClient()
   const runtime = useRuntimeEnvironment()
@@ -154,25 +234,13 @@ export function useCreateReview() {
             accountId,
             enterStage,
           )
-          enterStage("snapshot")
-          const snapshot = await createLocalReviewSnapshot(
-            localProject.canonicalPath,
-          )
-
-          enterStage("submit")
-          return await reviewsApi.create(
-            {
-              project_id: localProject.projectId,
-              agent_ids: agentIds,
-              local_source_snapshot: {
-                source_id: localProject.sourceId,
-                integrity_algorithm: snapshot.integrityAlgorithm,
-                digest: snapshot.digest,
-              },
-              local_source_upload: snapshot.upload,
-            },
-            crypto.randomUUID(),
-          )
+          return await startLocalReview({
+            localProject,
+            localProjectId: project.id,
+            accountId,
+            agentIds,
+            enterStage,
+          })
         }
 
         enterStage("submit")

@@ -126,8 +126,12 @@ function ProjectReviews({ project }: { project: Project }) {
               <span className="text-sm font-medium text-foreground">
                 Review {review.id.slice(0, 8)}
               </span>
-              <span className="rounded-full border border-border px-2.5 py-1 text-xs capitalize text-muted-foreground">
-                {review.status}
+              <span className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground">
+                {review.waiting_for_device ? (
+                  "Waiting for your computer"
+                ) : (
+                  <span className="capitalize">{review.status}</span>
+                )}
               </span>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">
@@ -251,7 +255,11 @@ function ProjectFindings({ project }: { project: Project }) {
         >
           {reviews.data?.items.map((review) => (
             <option key={review.id} value={review.id}>
-              {`Review ${review.id.slice(0, 8)} · ${review.status}`}
+              {`Review ${review.id.slice(0, 8)} · ${
+                review.waiting_for_device
+                  ? "waiting for your computer"
+                  : review.status
+              }`}
             </option>
           ))}
         </select>

@@ -347,30 +347,12 @@ class LocalSourceSnapshot(RequestModel):
     digest: HashString
 
 
-class LocalSourceEntry(RequestModel):
-    path: str = Field(min_length=1, max_length=1024)
-    directory: bool
-    content_base64: str | None = Field(default=None, max_length=350_000)
-    # Oversized or binary files carry their content hash instead of their bytes.
-    content_sha256: HashString | None = None
-
-
-class LocalSourceUpload(RequestModel):
-    digest: HashString
-    entries: list[LocalSourceEntry] = Field(max_length=3_000)
-
-    @model_validator(mode="after")
-    def validate_encoded_size(self) -> LocalSourceUpload:
-        if sum(len(entry.content_base64 or "") for entry in self.entries) > 6_800_000:
-            raise ValueError("local snapshot upload exceeds the request budget")
-        return self
-
-
 class ReviewCreate(RequestModel):
     project_id: UUID
     agent_ids: list[UUID] = Field(min_length=1, max_length=100)
     local_source_snapshot: LocalSourceSnapshot | None = None
-    local_source_upload: LocalSourceUpload | None = None
+    # The computer that holds a local folder and answers for it.
+    device_id: UUID | None = None
 
     @model_validator(mode="after")
     def validate_unique_values(self) -> ReviewCreate:
@@ -414,6 +396,7 @@ class ReviewResponse(RequestModel):
     created_at: datetime
     updated_at: datetime
     agents: list[ReviewAgentResponse]
+    waiting_for_device: bool = False
     warnings: list[str] = Field(default_factory=list)
     remediation_generation_failed_count: int = 0
 

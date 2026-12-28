@@ -124,6 +124,16 @@ describe("ReviewSubmissionDialog", () => {
     })
   })
 
+  it("says what a local review reads and where it goes", () => {
+    mockedListAgents.mockResolvedValue({ items: [], next_offset: null })
+    renderDialog({ project: { ...project, source: "local" } })
+
+    const description = screen.getByText(/copy this folder on this computer/i)
+    expect(description.textContent).toMatch(/keep Trace open/i)
+    expect(description.textContent).toMatch(/sent to their model provider/i)
+    expect(screen.queryByText(/file contents stay on this device/i)).toBeNull()
+  })
+
   it("explains when no enabled agents are available", async () => {
     mockedListAgents.mockResolvedValue({ items: [], next_offset: null })
     renderDialog()

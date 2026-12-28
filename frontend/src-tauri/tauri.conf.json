@@ -19,7 +19,8 @@
         "fullscreen": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,
-        "trafficLightPosition": { "x": 16, "y": 22 }
+        "trafficLightPosition": { "x": 16, "y": 22 },
+        "backgroundThrottling": "disabled"
       }
     ],
     "security": {
