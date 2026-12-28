@@ -13,6 +13,12 @@
       "skillPath": "skills/api-security-best-practices/SKILL.md",
       "computedHash": "acbfe4f3c173162aa0b1ba8e78779728e574505d126ed4f858668cac7274cee6"
     },
+    "release-notes": {
+      "source": "phuryn/pm-skills",
+      "sourceType": "github",
+      "skillPath": "pm-execution/skills/release-notes/SKILL.md",
+      "computedHash": "375e01b5114d4ec892db0129cfb4cb3788fbfa9f2ff0262cdfd2166d77b3108a"
+    },
     "requirements-engineering": {
       "source": "jasonkneen/kiro",
       "sourceType": "github",
