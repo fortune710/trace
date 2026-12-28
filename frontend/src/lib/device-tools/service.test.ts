@@ -45,9 +45,12 @@ function harness(system: DesktopSystem, options: { copies?: ReviewCopy[] } = {})
     entries: [],
     truncated: false,
   }))
+  const released = vi.fn()
+  const hold = vi.fn(() => released)
   const dependencies = {
     system,
     listeners: createToolListeners({ invoke, queryCodeMap }),
+    keepAwake: { shared: hold },
     open,
     accountId: () => "account-a",
     copies: {
@@ -85,6 +88,8 @@ function harness(system: DesktopSystem, options: { copies?: ReviewCopy[] } = {})
     connection,
     invoke,
     queryCodeMap,
+    hold,
+    released,
     sent,
     receive,
     emit: (event: DeviceEvent) => emit(event),
@@ -284,25 +289,93 @@ describe.each(systems)("device tools on %s", (system) => {
     expect(h.deleteSnapshot).toHaveBeenCalledWith("snap-1")
   })
 
-  it("keeps one connection until it stops", () => {
+  it("keeps one connection and keeps the computer awake while it lasts", () => {
     const h = harness(system)
 
     h.service.connect()
     h.service.connect()
 
     expect(h.open).toHaveBeenCalledOnce()
+    expect(h.hold).toHaveBeenCalledOnce()
     h.emit({ kind: "stopped", reason: "idle" })
+    expect(h.released).toHaveBeenCalledOnce()
     h.service.connect()
     expect(h.open).toHaveBeenCalledTimes(2)
   })
 
-  it("closes the connection when disconnected", () => {
+  // The server can keep an idle connection open long after this computer has
+  // nothing left to read for.
+  it.each([
+    [
+      "the server closes the last one",
+      async (h: ReturnType<typeof harness>) => {
+        h.emit({
+          kind: "message",
+          data: JSON.stringify({ type: "review_closed", review_id: REVIEW }),
+        })
+      },
+    ],
+    [
+      "the user stops it",
+      async (h: ReturnType<typeof harness>) => {
+        await h.service.stopReviews()
+      },
+    ],
+  ])(
+    "lets the computer sleep on an open connection once %s",
+    async (_ending, endReview) => {
+      const h = harness(system)
+      await h.service.resume()
+
+      await endReview(h)
+
+      await vi.waitFor(() => expect(h.released).toHaveBeenCalledOnce())
+      expect(h.connection.close).not.toHaveBeenCalled()
+    },
+  )
+
+  it("stays awake while another review is still going", async () => {
+    const h = harness(system, {
+      copies: [
+        { reviewId: REVIEW, snapshotId: "snap-1", digest: "digest-1" },
+        { reviewId: "other", snapshotId: "snap-2", digest: "digest-2" },
+      ],
+    })
+    await h.service.resume()
+
+    h.emit({
+      kind: "message",
+      data: JSON.stringify({ type: "review_closed", review_id: REVIEW }),
+    })
+
+    await vi.waitFor(() => expect(h.service.status().reviews).toBe(1))
+    expect(h.released).not.toHaveBeenCalled()
+  })
+
+  it("stays awake again for a new review on the same connection", async () => {
+    const h = harness(system)
+    await h.service.resume()
+    await h.service.stopReviews()
+
+    await h.service.beginReview().commit({
+      reviewId: "next",
+      projectId: "project-1",
+      snapshotId: "snap-2",
+      digest: "digest-2",
+    })
+
+    expect(h.open).toHaveBeenCalledOnce()
+    expect(h.hold).toHaveBeenCalledTimes(2)
+  })
+
+  it("closes the connection and lets the computer sleep when disconnected", () => {
     const h = harness(system)
     h.service.connect()
 
     h.service.disconnect()
 
     expect(h.connection.close).toHaveBeenCalledOnce()
+    expect(h.released).toHaveBeenCalledOnce()
     expect(h.service.status().state).toBe("off")
   })
 

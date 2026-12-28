@@ -47,6 +47,11 @@ through Redis: `{"action": ..., "parameters": {...}}`, where the action is
 are in `backend/device_bridge/protocol.py`, with shared examples in
 `backend/device_bridge/fixtures/contract.json`.
 
+The app's page reads the files, so while the app is connected and a review is
+unfinished it asks not to be slowed or paused when the window cannot be seen: a
+web lock on macOS and Windows, and on macOS also an App Nap opt-out. The computer
+can still go to sleep.
+
 If the computer stops answering, the review stays `queued` with
 `waiting_for_device: true`. Its progress is saved in Postgres without file or
 search text, and the dispatcher queues it again when the computer is back. A

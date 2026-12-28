@@ -5545,6 +5545,8 @@ dependencies = [
  "futures-util",
  "ignore",
  "log",
+ "objc2",
+ "objc2-foundation",
  "reqwest",
  "reqwest-websocket",
  "serde",

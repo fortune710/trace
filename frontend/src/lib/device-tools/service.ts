@@ -1,5 +1,5 @@
 import type { ListenerTable, Listener } from "./listeners"
-import { forSystem, type DesktopSystem } from "./platform"
+import { forSystem, type DesktopSystem, type KeepAwake, type PerSystem } from "./platform"
 import {
   parseResult,
   parseServerMessage,
@@ -66,6 +66,7 @@ export type DeviceToolStatus = {
 type Dependencies = {
   system: DesktopSystem
   listeners: ListenerTable
+  keepAwake: PerSystem<KeepAwake>
   open: (onEvent: (event: DeviceEvent) => void) => DeviceConnection
   accountId: () => string | undefined
   copies: ReviewCopyStore
@@ -97,6 +98,7 @@ export function createDeviceToolService(dependencies: Dependencies) {
   const subscribers = new Set<() => void>()
   const calls = new Map<string, number>()
   let connection: DeviceConnection | undefined
+  let release: (() => void) | undefined
   let status: DeviceToolStatus = { state: "off", reading: 0, reviews: 0 }
 
   function update(next: Partial<DeviceToolStatus>) {
@@ -104,8 +106,18 @@ export function createDeviceToolService(dependencies: Dependencies) {
     subscribers.forEach((subscriber) => subscriber())
   }
 
+  function stayAwake() {
+    release ??= forSystem(dependencies.keepAwake, system)()
+  }
+
+  function letSleep() {
+    release?.()
+    release = undefined
+  }
+
   function ended() {
     connection = undefined
+    letSleep()
     update({ state: "off" })
   }
 
@@ -167,6 +179,13 @@ export function createDeviceToolService(dependencies: Dependencies) {
       ? (await copies.unfinished(accountId)).length
       : 0
     update({ reviews })
+    // The server can keep an idle connection open, so staying awake follows
+    // the reviews as well as the connection.
+    if (reviews === 0) {
+      letSleep()
+    } else if (connection) {
+      stayAwake()
+    }
     return reviews
   }
 
@@ -225,6 +244,7 @@ export function createDeviceToolService(dependencies: Dependencies) {
       return
     }
     update({ state: "connecting" })
+    stayAwake()
     const opened: DeviceConnection = dependencies.open((event) => {
       // Events from a connection that was replaced no longer count.
       if (connection !== opened) {

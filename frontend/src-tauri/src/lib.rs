@@ -4,6 +4,7 @@ mod device_protocol;
 mod device_socket;
 mod folder_picker;
 mod granted_folders;
+mod keep_active;
 mod local_database;
 mod notification_stream;
 mod private_file;
@@ -79,6 +80,7 @@ pub fn run() {
             device_socket::desktop_device_open,
             device_socket::desktop_device_send,
             device_socket::desktop_device_close,
+            keep_active::desktop_keep_active,
             review_files::desktop_snapshot_list_paths,
             review_files::desktop_snapshot_read_file,
             review_files::desktop_snapshot_source_paths,
@@ -121,6 +123,7 @@ pub fn run() {
             private_file::hide_from_page(app, &granted)?;
             app.manage(desktop_http::DesktopHttp::open(cookies)?);
             app.manage(device_socket::DeviceSocket::default());
+            app.manage(keep_active::KeepActive::default());
             let folders = granted_folders::GrantedFolders::load(granted);
             granted_folders::restore(app, &folders);
             app.manage(folders);

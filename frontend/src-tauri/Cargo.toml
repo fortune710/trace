@@ -46,6 +46,10 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 tokio = { version = "1", features = ["macros", "sync", "time"] }
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6.5"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSObject", "NSProcessInfo", "NSString"] }
+
 # Windows cannot start a test program that builds a mock Tauri app, because
 # only the app's own binary gets the manifest that the dialog code needs.
 [target.'cfg(not(windows))'.dev-dependencies]

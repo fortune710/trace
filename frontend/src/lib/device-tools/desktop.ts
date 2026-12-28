@@ -14,7 +14,7 @@ import { createLocalReviewCopy } from "@/lib/local-source-snapshot"
 
 import { openDeviceConnection } from "./bridge"
 import { createToolListeners } from "./listeners"
-import { desktopSystem } from "./platform"
+import { desktopSystem, keepAwake } from "./platform"
 import { createReviewDevice } from "./review-device"
 import { ReviewCopyDatabase } from "./review-copies"
 import { createDeviceToolService, type DeviceLogEntry } from "./service"
@@ -87,6 +87,7 @@ function build() {
         return codeMaps.query(accountId, copy, parameters)
       },
     }),
+    keepAwake,
     open: openDeviceConnection,
     accountId: () => accountId,
     copies: new ReviewCopyDatabase(database),
