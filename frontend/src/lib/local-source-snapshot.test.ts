@@ -5,7 +5,7 @@ import {
   LocalSourceSnapshotError,
   applyLocalRemediation,
   captureLocalSourceSnapshot,
-  createLocalReviewSnapshot,
+  createLocalReviewCopy,
   localSourceIdentityHash,
   restoreLocalRemediation,
 } from "@/lib/local-source-snapshot"
@@ -53,31 +53,30 @@ describe("local source snapshots", () => {
     ).rejects.toEqual(expect.any(LocalSourceSnapshotError))
   })
 
-  it("creates a private snapshot with a bounded relative source upload", async () => {
+  it("copies a folder for review and returns its fingerprint only", async () => {
     mockedInvoke.mockResolvedValueOnce({
-      snapshotId: "snapshot-a",
-      upload: { digest: "b".repeat(64), entries: [] },
       integrityAlgorithm: "sha256-directory-manifest-v1",
       digest: "b".repeat(64),
     })
 
-    const snapshot = await createLocalReviewSnapshot("/private/local-project")
+    const copy = await createLocalReviewCopy("/private/local-project", "copy-1")
 
-    expect(snapshot).toEqual({
-      snapshotId: "snapshot-a",
-      upload: { digest: "b".repeat(64), entries: [] },
+    expect(copy).toEqual({
       integrityAlgorithm: "sha256-directory-manifest-v1",
       digest: "b".repeat(64),
     })
-    expect(mockedInvoke).toHaveBeenCalledWith(
-      "create_local_review_snapshot",
-      expect.objectContaining({ canonicalPath: "/private/local-project" }),
-    )
+    expect(mockedInvoke).toHaveBeenCalledWith("create_local_review_copy", {
+      canonicalPath: "/private/local-project",
+      snapshotId: "copy-1",
+    })
   })
 
-  it("explains upload limits before a local review can be queued", async () => {
-    mockedInvoke.mockRejectedValueOnce({ code: "snapshot_upload_too_large" })
-    await expect(createLocalReviewSnapshot("/private/local-project")).rejects.toThrow("256 KB per file")
+  it("keeps why a folder could not be copied", async () => {
+    mockedInvoke.mockRejectedValueOnce({ code: "snapshot_access_not_granted" })
+
+    await expect(
+      createLocalReviewCopy("/private/local-project", "copy-1"),
+    ).rejects.toMatchObject({ reason: "snapshot_access_not_granted" })
   })
 
   it("applies and restores a batch of local remediation files through native commands", async () => {

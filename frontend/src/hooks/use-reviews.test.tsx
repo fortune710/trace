@@ -5,29 +5,32 @@ import { act, renderHook, waitFor } from "@testing-library/react"
 import type { ReactNode } from "react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-import { useCreateReview, useProjectReviews } from "@/hooks/use-reviews"
+import {
+  useCancelReview,
+  useCreateReview,
+  useProjectReviews,
+} from "@/hooks/use-reviews"
 import { useRuntimeEnvironment } from "@/hooks/use-runtime-environment"
 import { useSession } from "@/hooks/use-session"
 import { projectsApi, reviewsApi, type Project, type Review } from "@/lib/api"
 import type { DesktopProjectRecord } from "@/lib/desktop-projects"
 import { getLocalProjectsDatabase } from "@/lib/local-projects-database"
-import {
-  createLocalReviewSnapshot,
-  localSourceIdentityHash,
-} from "@/lib/local-source-snapshot"
+import { desktopReviews } from "@/lib/device-tools/desktop"
+import { localSourceIdentityHash } from "@/lib/local-source-snapshot"
 
 vi.mock("@/hooks/use-runtime-environment", () => ({ useRuntimeEnvironment: vi.fn() }))
 vi.mock("@/hooks/use-session", () => ({ useSession: vi.fn() }))
 vi.mock("@/lib/local-projects-database", () => ({ getLocalProjectsDatabase: vi.fn() }))
-vi.mock("@/lib/local-source-snapshot", () => ({
-  createLocalReviewSnapshot: vi.fn(),
+vi.mock("@/lib/local-source-snapshot", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/local-source-snapshot")>()),
   localSourceIdentityHash: vi.fn(),
 }))
+vi.mock("@/lib/device-tools/desktop", () => ({ desktopReviews: vi.fn() }))
 
 const mockedRuntime = vi.mocked(useRuntimeEnvironment)
 const mockedSession = vi.mocked(useSession)
 const mockedDatabase = vi.mocked(getLocalProjectsDatabase)
-const mockedCapture = vi.mocked(createLocalReviewSnapshot)
+const mockedReviews = vi.mocked(desktopReviews)
 const mockedIdentityHash = vi.mocked(localSourceIdentityHash)
 
 const githubProject: Project = {
@@ -85,6 +88,43 @@ const localRecord: DesktopProjectRecord = {
   apiCacheStatus: "not_applicable",
 }
 
+const preparedCopy = {
+  snapshotId: "copy-a",
+  integrityAlgorithm: "sha256-directory-manifest-v1" as const,
+  digest: "a".repeat(64),
+  deviceId: "device-a",
+}
+
+function fakeDesktopReviews() {
+  const commit = vi.fn(async (): Promise<void> => undefined)
+  const abort = vi.fn()
+  const begun = vi.fn(() => ({ commit, abort }))
+  const reviewOver = vi.fn(async () => undefined)
+  const device = {
+    prepare: vi.fn(async () => preparedCopy),
+    discard: vi.fn(async () => undefined),
+    buildMap: vi.fn(async () => undefined),
+  }
+  mockedReviews.mockReturnValue({
+    service: { beginReview: begun, reviewOver },
+    device,
+    setAccount: vi.fn(),
+  } as unknown as ReturnType<typeof desktopReviews>)
+  return { commit, abort, begun, reviewOver, device }
+}
+
+/** A desktop with a connected local project that the server already knows. */
+function localRuntime() {
+  mockedRuntime.mockReturnValue({ kind: "tauri", isTauri: true, isWeb: false })
+  mockedDatabase.mockResolvedValue({
+    get: vi.fn().mockResolvedValue({
+      ...localRecord,
+      source: { ...localRecord.source, apiProjectId: "backend-project" },
+    }),
+  } as never)
+  return fakeDesktopReviews()
+}
+
 function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
 }
@@ -135,7 +175,7 @@ describe("useCreateReview", () => {
     )
   })
 
-  it("lazily provisions a local project and submits only opaque snapshot metadata", async () => {
+  it("lazily provisions a local project and sends only a fingerprint and this computer", async () => {
     mockedRuntime.mockReturnValue({ kind: "tauri", isTauri: true, isWeb: false })
     const database = {
       get: vi.fn().mockResolvedValue(localRecord),
@@ -143,12 +183,7 @@ describe("useCreateReview", () => {
     }
     mockedDatabase.mockResolvedValue(database as never)
     mockedIdentityHash.mockResolvedValue("b".repeat(64))
-    mockedCapture.mockResolvedValue({
-      snapshotId: "snapshot-a",
-      upload: { digest: "a".repeat(64), entries: [] },
-      integrityAlgorithm: "sha256-directory-manifest-v1",
-      digest: "a".repeat(64),
-    })
+    const desktop = fakeDesktopReviews()
     vi.spyOn(projectsApi, "create").mockResolvedValue({ id: "backend-project" } as Project)
 
     const { result } = renderHook(() => useCreateReview(), { wrapper })
@@ -176,10 +211,74 @@ describe("useCreateReview", () => {
           integrity_algorithm: "sha256-directory-manifest-v1",
           digest: "a".repeat(64),
         },
-        local_source_upload: { digest: "a".repeat(64), entries: [] },
+        device_id: "device-a",
       },
       expect.any(String),
     )
     expect(JSON.stringify(vi.mocked(reviewsApi.create).mock.calls[0][0])).not.toContain("/private/Trace project")
+    expect(desktop.device.prepare).toHaveBeenCalledWith("/private/Trace project")
+    // The app listens for the server's questions from before it is asked.
+    expect(desktop.begun).toHaveBeenCalledBefore(vi.mocked(reviewsApi.create))
+    expect(desktop.commit).toHaveBeenCalledWith({
+      reviewId: "review-a",
+      snapshotId: "copy-a",
+      digest: "a".repeat(64),
+      projectId: "local:project",
+    })
+    expect(desktop.device.buildMap).toHaveBeenCalledWith("account-a", preparedCopy)
+    expect(desktop.device.discard).not.toHaveBeenCalled()
+  })
+
+  it("deletes the copy when the server refuses the review", async () => {
+    const desktop = localRuntime()
+    vi.spyOn(reviewsApi, "create").mockRejectedValue(new Error("refused"))
+    const cancel = vi.spyOn(reviewsApi, "cancel")
+
+    const { result } = renderHook(() => useCreateReview(), { wrapper })
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ project: localProject, agentIds: ["agent-a"] }),
+      ).rejects.toThrow("refused")
+    })
+
+    expect(desktop.abort).toHaveBeenCalled()
+    expect(desktop.device.discard).toHaveBeenCalledWith("copy-a")
+    expect(cancel).not.toHaveBeenCalled()
+  })
+
+  it("cancels a review whose copy could not be recorded", async () => {
+    const desktop = localRuntime()
+    desktop.commit.mockRejectedValue(new Error("database is locked"))
+    const cancel = vi.spyOn(reviewsApi, "cancel").mockResolvedValue({} as Review)
+
+    const { result } = renderHook(() => useCreateReview(), { wrapper })
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ project: localProject, agentIds: ["agent-a"] }),
+      ).rejects.toThrow("database is locked")
+    })
+
+    expect(cancel).toHaveBeenCalledWith("review-a")
+    expect(desktop.device.discard).toHaveBeenCalledWith("copy-a")
+  })
+})
+
+describe("useCancelReview", () => {
+  it("cancels the review and drops this computer's copy of it", async () => {
+    vi.restoreAllMocks()
+    mockedRuntime.mockReturnValue({ kind: "tauri", isTauri: true, isWeb: false })
+    const desktop = fakeDesktopReviews()
+    const cancel = vi.spyOn(reviewsApi, "cancel").mockResolvedValue({} as Review)
+
+    const { result, unmount } = renderHook(() => useCancelReview(), { wrapper })
+    await act(async () => {
+      await result.current.mutateAsync("review-a")
+    })
+
+    expect(cancel).toHaveBeenCalledWith("review-a")
+    expect(desktop.reviewOver).toHaveBeenCalledWith("review-a")
+    // A redraw still waiting here can run after the test page is gone.
+    await waitFor(() => expect(result.current.isSuccess).toBe(true))
+    unmount()
   })
 })

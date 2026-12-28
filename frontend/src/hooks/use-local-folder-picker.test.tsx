@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { invoke, isTauri } from "@tauri-apps/api/core"
 import { useLocalFolderPicker } from "@/hooks/use-local-folder-picker"
 import { useSession } from "@/hooks/use-session"
+import { desktopReviews } from "@/lib/device-tools/desktop"
 import { getLocalProjectsDatabase } from "@/lib/local-projects-database"
 import { assertPathFree } from "@/test/path-redaction"
 
@@ -13,6 +14,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: vi.fn(),
 }))
 
+vi.mock("@/lib/device-tools/desktop", () => ({ desktopReviews: vi.fn() }))
 vi.mock("@/hooks/use-session", () => ({
   useSession: vi.fn(),
 }))
@@ -86,6 +88,27 @@ describe("useLocalFolderPicker", () => {
       availability: "available",
     })
     expect(result.current.selection).not.toHaveProperty("canonicalPath")
+  })
+
+  it("maps a folder once it is connected, not while it is only chosen", async () => {
+    const mapFolder = vi.fn(async () => undefined)
+    vi.mocked(desktopReviews).mockReturnValue({
+      device: { mapFolder },
+    } as unknown as ReturnType<typeof desktopReviews>)
+    mockedInvoke.mockResolvedValue({
+      canonicalPath: "/Users/example/Trace project",
+      displayName: "Trace project",
+    })
+    const { result } = renderHook(() => useLocalFolderPicker())
+
+    await act(async () => {
+      await result.current.selectFolder()
+    })
+    expect(mapFolder).not.toHaveBeenCalled()
+
+    act(() => result.current.commitSelection())
+
+    expect(mapFolder).toHaveBeenCalledWith("account-a", "/Users/example/Trace project")
   })
 
   it("keeps the current selection when the user cancels", async () => {

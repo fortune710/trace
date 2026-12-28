@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core"
 
 import { useRuntimeEnvironment } from "@/hooks/use-runtime-environment"
 import { useSession } from "@/hooks/use-session"
+import { desktopReviews } from "@/lib/device-tools/desktop"
 import { getLocalProjectsDatabase } from "@/lib/local-projects-database"
 import type { LocalSourceAvailability } from "@/lib/desktop-projects"
 
@@ -102,6 +103,10 @@ export function useLocalFolderPicker(): UseLocalFolderPickerResult {
   const sourceIdRef = useRef<string | null>(null)
   const sourceAccountIdRef = useRef<string | null>(null)
   const selectingRef = useRef(false)
+  const connectedFolderRef = useRef<{
+    accountId: string
+    canonicalPath: string
+  } | null>(null)
 
   const clearSelection = useCallback(async () => {
     const sourceId = sourceIdRef.current
@@ -127,6 +132,15 @@ export function useLocalFolderPicker(): UseLocalFolderPickerResult {
   }, [])
 
   const commitSelection = useCallback(() => {
+    // Mapped now so that the folder's first review starts ready.
+    const connected = connectedFolderRef.current
+    connectedFolderRef.current = null
+    if (connected) {
+      void desktopReviews().device.mapFolder(
+        connected.accountId,
+        connected.canonicalPath,
+      )
+    }
     sourceIdRef.current = null
     sourceAccountIdRef.current = null
     setSelection(null)
@@ -177,6 +191,10 @@ export function useLocalFolderPicker(): UseLocalFolderPickerResult {
       }
 
       const nextSelection = safeSelection(registered)
+      connectedFolderRef.current = {
+        accountId,
+        canonicalPath: nativeSelection.canonicalPath,
+      }
       sourceIdRef.current = registered.sourceId
       sourceAccountIdRef.current = accountId
       setSelection(nextSelection)

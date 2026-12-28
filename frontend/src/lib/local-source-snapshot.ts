@@ -6,19 +6,6 @@ export type NativeSourceSnapshot = {
   digest: string
 }
 
-export type NativeStoredSourceSnapshot = NativeSourceSnapshot & {
-  snapshotId: string
-  upload: {
-    digest: string
-    entries: {
-      path: string
-      directory: boolean
-      content_base64: string | null
-      content_sha256?: string | null
-    }[]
-  }
-}
-
 export type NativeLocalRemediationFile = {
   filePath: string
   backupReference: string
@@ -67,18 +54,17 @@ export async function captureLocalSourceSnapshot(
   }
 }
 
-export async function createLocalReviewSnapshot(
+/** A private copy a review reads from. Nothing in it is sent anywhere. */
+export async function createLocalReviewCopy(
   canonicalPath: string,
-): Promise<NativeStoredSourceSnapshot> {
+  snapshotId: string,
+): Promise<NativeSourceSnapshot> {
   try {
-    return await invoke<NativeStoredSourceSnapshot>("create_local_review_snapshot", {
+    return await invoke<NativeSourceSnapshot>("create_local_review_copy", {
       canonicalPath,
-      snapshotId: crypto.randomUUID(),
+      snapshotId,
     })
   } catch (error) {
-    if ((error as NativeSnapshotError | null)?.code === "snapshot_upload_too_large") {
-      throw new LocalSourceSnapshotError("The local snapshot exceeds the upload limits: 3,000 entries, 256 KB per file, and 5 MB total.", "snapshot_upload_too_large")
-    }
     throw new LocalSourceSnapshotError(
       undefined,
       (error as NativeSnapshotError | null)?.code,
