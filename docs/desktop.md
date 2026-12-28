@@ -56,6 +56,40 @@ backend-only and must not be copied into a `VITE_*` variable. GitHub and Google
 desktop sign-in reuse the existing server-side provider credentials and callback
 URLs; no provider secret belongs in the desktop bundle.
 
+## Releases
+
+Publishing a GitHub release runs `.github/workflows/desktop-release.yml`, which
+builds the installers and attaches them to that release.
+
+1. Create the release from `main`, with a new tag such as `v1.2.3` or
+   `v1.2.3-beta.1`. Write its notes with the `release-notes` skill.
+2. Publish it. The tag sets the app's version, so no version file needs editing.
+3. Wait for the **Desktop Release** run to finish.
+
+| Platform                        | Under the version number              | Under latest                         |
+| ------------------------------- | ------------------------------------- | ------------------------------------ |
+| macOS (Apple Silicon and Intel) | `Trace_1.2.3_macos_universal.dmg`     | `Trace_latest_macos_universal.dmg`   |
+| Windows x64                     | `Trace_1.2.3_windows_x64-setup.exe`   | `Trace_latest_windows_x64-setup.exe` |
+
+The `latest` names give download links that stay the same across releases:
+
+```text
+https://github.com/fortune710/trace/releases/latest/download/Trace_latest_macos_universal.dmg
+https://github.com/fortune710/trace/releases/latest/download/Trace_latest_windows_x64-setup.exe
+```
+
+A release marked as a pre-release gets only the version-numbered files and never
+becomes the latest one. If a build fails, nothing is attached. Re-run the failed
+jobs from the Actions tab, or fix the problem on `main` and publish a new release.
+
+Running the workflow by hand (**Run workflow**), or opening a pull request that
+changes it, is a dry run: the installers are kept as workflow artifacts and
+nothing is published.
+
+The installers are not signed with an Apple or Windows certificate. On macOS,
+allow the app under **System Settings > Privacy & Security** after the first
+launch attempt. On Windows, choose **More info > Run anyway** in SmartScreen.
+
 ## Storage boundary
 
 The desktop SQLite database is created in Tauri's application-data directory.

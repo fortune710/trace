@@ -1,0 +1,168 @@
+name: Desktop Release
+
+on:
+  release:
+    types: [published]
+  # Dry runs: both installers are built and kept as workflow artifacts, and
+  # nothing is published.
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/desktop-release.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.event.release.tag_name || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Resolve the version
+        id: version
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != "release" ]]; then
+            version="$(jq -r .version frontend/src-tauri/tauri.conf.json)"
+          else
+            if [[ ! "$RELEASE_TAG" =~ ^v?([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+              echo "::error::Tag '$RELEASE_TAG' is not a version such as v1.2.3 or v1.2.3-beta.1."
+              exit 1
+            fi
+            version="${BASH_REMATCH[1]}"
+            if ! git merge-base --is-ancestor HEAD origin/main; then
+              echo "::error::Tag '$RELEASE_TAG' is not on main. Create releases from main."
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # GitHub marks a release as latest when it is published, before it has any
+  # installer. Hand "latest" back until the installers are attached, so that
+  # /releases/latest never points at a release with nothing to download.
+  hold-latest:
+    needs: prepare
+    if: github.event_name == 'release' && !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Keep latest on the previous release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release edit "$TAG" --latest=false
+
+  build:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # One installer for both Apple Silicon and Intel.
+          - platform: macos
+            runner: macos-latest
+            tauri_args: --target universal-apple-darwin --bundles dmg
+            installer: target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            suffix: macos_universal.dmg
+          # NSIS only: MSI rejects versions such as 1.2.3-beta.1.
+          - platform: windows
+            runner: windows-latest
+            tauri_args: --bundles nsis
+            installer: target/release/bundle/nsis/*-setup.exe
+            suffix: windows_x64-setup.exe
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      VITE_APP_VERSION: ${{ needs.prepare.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - name: Add the macOS Rust targets
+        if: matrix.platform == 'macos'
+        # Run here so the targets go to the toolchain rust-toolchain.toml pins.
+        working-directory: frontend/src-tauri
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Build the installer
+        env:
+          # Ad-hoc signature. Without any signature, macOS calls a downloaded
+          # app damaged. Windows ignores this.
+          APPLE_SIGNING_IDENTITY: "-"
+        run: |
+          # Keeps dry runs out of product analytics. Releases use the key in
+          # .env.desktop-production.
+          if [[ "$GITHUB_EVENT_NAME" != "release" ]]; then
+            export VITE_POSTHOG_KEY=""
+          fi
+          # A relative path, so Windows backslashes never reach the script runner.
+          printf '{"version":"%s"}\n' "$VERSION" > release.conf.json
+          bun run tauri:build -- ${{ matrix.tauri_args }} --config release.conf.json
+      - name: Name the installer
+        working-directory: frontend/src-tauri
+        run: |
+          shopt -s nullglob
+          built=(${{ matrix.installer }})
+          if [[ ${#built[@]} -ne 1 ]]; then
+            echo "::error::Expected one installer, found ${#built[@]}."
+            exit 1
+          fi
+          mkdir -p ../../dist-release
+          cp "${built[0]}" "../../dist-release/Trace_${VERSION}_${{ matrix.suffix }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.platform }}
+          path: dist-release/*
+          if-no-files-found: error
+
+  # Runs only when both platforms built, so a release never gets just one.
+  publish:
+    needs: [prepare, build]
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          pattern: installer-*
+          merge-multiple: true
+      - name: Attach the installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          prerelease="$(gh release view "$TAG" --json isPrerelease --jq .isPrerelease)"
+          # A second copy of each installer under a name that never changes:
+          # /releases/latest/download/Trace_latest_<platform>
+          if [[ "$prerelease" == "false" ]]; then
+            for file in installers/*; do
+              cp "$file" "${file/_${VERSION}_/_latest_}"
+            done
+          fi
+          gh release upload "$TAG" installers/* --clobber
+          if [[ "$prerelease" == "false" ]]; then
+            gh release edit "$TAG" --latest
+          fi
