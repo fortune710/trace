@@ -141,6 +141,20 @@ describe("ProjectDetailsPage", () => {
     expect(screen.getByRole("dialog", { name: "Start review dialog" })).toBeTruthy()
   })
 
+  it("says a review in the list is waiting, without capitalizing each word", () => {
+    mockedUseProjectReviews.mockReturnValue({
+      data: { items: [{ ...review, waiting_for_device: true }], next_offset: null },
+      isLoading: false,
+      isError: false,
+      isFetching: false,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useProjectReviews>)
+
+    renderPage()
+
+    expect(screen.getByText("Waiting for your computer").className).not.toContain("capitalize")
+  })
+
   it("offers to restore folder access on the project page", () => {
     renderPage()
 

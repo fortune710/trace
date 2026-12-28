@@ -6,11 +6,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { ReviewDetailsPage } from "@/app/reviews/review-details-page"
 import { useProject } from "@/hooks/use-projects"
-import { useReview } from "@/hooks/use-reviews"
+import { useCancelReview, useReview } from "@/hooks/use-reviews"
 import type { Project, Review } from "@/lib/api"
 
 vi.mock("@/hooks/use-projects", () => ({ useProject: vi.fn() }))
-vi.mock("@/hooks/use-reviews", () => ({ useReview: vi.fn() }))
+vi.mock("@/hooks/use-reviews", () => ({
+  useReview: vi.fn(),
+  useCancelReview: vi.fn(),
+}))
 vi.mock("@/components/findings/review-findings", () => ({
   ReviewFindings: ({ review }: { review: Review }) => (
     <p>Findings for {review.id}</p>
@@ -21,6 +24,8 @@ vi.mock("@/components/layout/app-shell", () => ({
 }))
 
 const mockedUseReview = vi.mocked(useReview)
+const mockedUseCancelReview = vi.mocked(useCancelReview)
+const cancelReview = vi.fn()
 const mockedUseProject = vi.mocked(useProject)
 
 const project = {
@@ -72,6 +77,11 @@ describe("ReviewDetailsPage", () => {
   afterEach(cleanup)
 
   beforeEach(() => {
+    cancelReview.mockReset()
+    mockedUseCancelReview.mockReturnValue({
+      mutate: cancelReview,
+      isPending: false,
+    } as unknown as ReturnType<typeof useCancelReview>)
     mockedUseProject.mockReturnValue({
       data: project,
       isLoading: false,
@@ -174,6 +184,52 @@ describe("ReviewDetailsPage", () => {
     expect(badge.className).toContain("py-0.5")
     expect(badge.className).toContain("text-sm")
     expect(badge.className).toContain("font-semibold")
+  })
+
+  it("says a review is waiting for its computer, and lets it be cancelled", () => {
+    mockedUseReview.mockReturnValue({
+      data: { ...review, waiting_for_device: true },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    } as unknown as ReturnType<typeof useReview>)
+
+    render(
+      <MemoryRouter initialEntries={["/reviews/review-a"]}>
+        <Routes>
+          <Route
+            path="/reviews/:reviewId"
+            element={<ReviewDetailsPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(
+      screen.getByText("Waiting for your computer", {
+        selector: "[data-slot=badge]",
+      }),
+    ).toBeTruthy()
+    expect(screen.getByText(/open Trace on the computer that holds this folder/i)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel review" }))
+
+    expect(cancelReview).toHaveBeenCalledWith("review-a", expect.any(Object))
+  })
+
+  it("offers no cancel button for a review that is not waiting", () => {
+    render(
+      <MemoryRouter initialEntries={["/reviews/review-a"]}>
+        <Routes>
+          <Route
+            path="/reviews/:reviewId"
+            element={<ReviewDetailsPage />}
+          />
+        </Routes>
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByRole("button", { name: "Cancel review" })).toBeNull()
   })
 
   it("opens the findings tab from its URL state", () => {
