@@ -5,8 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -101,6 +102,13 @@ def _source_failure_code(
     return "source_unavailable"
 
 
+def _withhold_error_text(traced: dict) -> dict:
+    """Trace which error happened, never its message: it can quote files."""
+    kind = re.match(r"\w+", str(traced.get("error", "")))
+    name = kind.group() if kind else "Error"
+    return {"error": f"{name}: text withheld, it can quote local files"}
+
+
 class ReviewExecutionService:
     def __init__(
         self,
@@ -116,20 +124,46 @@ class ReviewExecutionService:
         self._settings = settings
         self._settings.validate_for_execution()
         self._langsmith: Client | None = None
+        self._private_langsmith: Client | None = None
         if self._settings.langsmith_tracing:
-            langsmith_api_key = self._settings.langsmith_api_key
-            if langsmith_api_key is None:
-                raise RuntimeError(
-                    "LangSmith API key is required when tracing is enabled"
-                )
-            self._langsmith = Client(
-                api_key=langsmith_api_key.get_secret_value(),
-                api_url=self._settings.langsmith_endpoint,
+            self._langsmith = self._new_langsmith_client(
                 hide_inputs=self._settings.langsmith_hide_inputs,
                 hide_outputs=self._settings.langsmith_hide_outputs,
             )
         self._orchestrator = OrchestratorAgent()
         self._patch_store = PatchStore(engine)
+
+    def _new_langsmith_client(
+        self,
+        *,
+        hide_inputs: bool,
+        hide_outputs: bool,
+        anonymizer: Callable[[dict], dict] | None = None,
+    ) -> Client:
+        api_key = self._settings.langsmith_api_key
+        if api_key is None:
+            raise RuntimeError("LangSmith API key is required when tracing is enabled")
+        return Client(
+            api_key=api_key.get_secret_value(),
+            api_url=self._settings.langsmith_endpoint,
+            hide_inputs=hide_inputs,
+            hide_outputs=hide_outputs,
+            anonymizer=anonymizer,
+        )
+
+    def _tracing_client(self, *, source_kind: str) -> Client | None:
+        """What a local review reads is the user's files, so it is never sent."""
+        if source_kind != "local" or self._langsmith is None:
+            return self._langsmith
+        if self._private_langsmith is None:
+            # The anonymizer only ever sees errors: hidden inputs and outputs
+            # are dropped before it is asked.
+            self._private_langsmith = self._new_langsmith_client(
+                hide_inputs=True,
+                hide_outputs=True,
+                anonymizer=_withhold_error_text,
+            )
+        return self._private_langsmith
 
     def execute(self, *, owner_id: UUID, review_id: UUID, dispatch_id: UUID) -> None:
         review_claimed = self._claim_queued_review(
@@ -161,7 +195,7 @@ class ReviewExecutionService:
             with tracing_context(
                 project_name=self._settings.langsmith_project,
                 metadata=trace_metadata,
-                client=self._langsmith,
+                client=self._tracing_client(source_kind=review.source_kind.value),
                 enabled=self._settings.langsmith_tracing,
             ):
                 review_target = ReviewTarget(

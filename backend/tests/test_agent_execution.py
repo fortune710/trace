@@ -1017,6 +1017,53 @@ def test_execution_service_langsmith_redaction_is_opt_out(monkeypatch) -> None:
     assert client_arguments["hide_outputs"] is False
 
 
+def test_local_reviews_are_never_traced_with_their_contents(monkeypatch) -> None:
+    monkeypatch.setenv("REVIEW_RABBITMQ_URL", "amqp://guest:guest@localhost/")
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "ls-test")
+    monkeypatch.setenv("LANGSMITH_HIDE_INPUTS", "false")
+    monkeypatch.setenv("LANGSMITH_HIDE_OUTPUTS", "false")
+    monkeypatch.setattr(execution_executor_module, "Client", lambda **kwargs: kwargs)
+
+    service = ReviewExecutionService(
+        engine=None,  # type: ignore[arg-type]
+        credential_service=None,  # type: ignore[arg-type]
+        repository_service=None,  # type: ignore[arg-type]
+        settings=AgentExecutionSettings(),
+    )
+
+    shown = service._tracing_client(source_kind="github")
+    hidden = service._tracing_client(source_kind="local")
+    assert (shown["hide_inputs"], shown["hide_outputs"]) == (False, False)
+    assert (hidden["hide_inputs"], hidden["hide_outputs"]) == (True, True)
+    assert service._tracing_client(source_kind="local") is hidden
+
+
+def test_local_review_errors_are_traced_without_their_text(monkeypatch) -> None:
+    """A provider's error can quote the request it refused, files included."""
+    monkeypatch.setenv("REVIEW_RABBITMQ_URL", "amqp://guest:guest@localhost/")
+    monkeypatch.setenv("LANGSMITH_TRACING", "true")
+    monkeypatch.setenv("LANGSMITH_API_KEY", "ls-test")
+
+    # The real client, because it alone decides where each kind of masking applies.
+    service = ReviewExecutionService(
+        engine=None,  # type: ignore[arg-type]
+        credential_service=None,  # type: ignore[arg-type]
+        repository_service=None,  # type: ignore[arg-type]
+        settings=AgentExecutionSettings(),
+    )
+    shown = service._tracing_client(source_kind="github")
+    hidden = service._tracing_client(source_kind="local")
+    error = "BadRequestError('refused: FILE_LINE=1')Traceback: FILE_LINE=1"
+
+    assert shown._hide_run_error(error) == error
+    assert hidden._hide_run_error(error) == (
+        "BadRequestError: text withheld, it can quote local files"
+    )
+    assert hidden._hide_run_inputs({"messages": ["FILE_LINE=1"]}) == {}
+    assert hidden._hide_run_outputs({"output": "FILE_LINE=1"}) == {}
+
+
 def test_agent_serialization_masks_the_model_api_key() -> None:
     from langsmith._internal._serde import dumps_json
 
