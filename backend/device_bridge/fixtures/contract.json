@@ -1,0 +1,303 @@
+{
+  "to_device": {
+    "valid": [
+      {
+        "name": "list every path",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "list_paths",
+          "parameters": { "path_prefix": null, "max_results": 500 }
+        }
+      },
+      {
+        "name": "read one file",
+        "message": {
+          "type": "tool_call",
+          "id": "call-2",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "read_file",
+          "parameters": { "path": "src/app.ts" }
+        }
+      },
+      {
+        "name": "search under a folder",
+        "message": {
+          "type": "tool_call",
+          "id": "call-3",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "search_code",
+          "parameters": { "query": "eval(", "path_prefix": "src" }
+        }
+      },
+      {
+        "name": "query the code map",
+        "message": {
+          "type": "tool_call",
+          "id": "call-4",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "query_code_map",
+          "parameters": { "kind": "route", "path_prefix": null }
+        }
+      },
+      {
+        "name": "review closed",
+        "message": {
+          "type": "review_closed",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001"
+        }
+      },
+      {
+        "name": "heartbeat",
+        "message": { "type": "heartbeat" }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown message type",
+        "message": { "type": "run_command" }
+      },
+      {
+        "name": "unknown action",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "write_file",
+          "parameters": { "path": "src/app.ts" }
+        }
+      },
+      {
+        "name": "extra field on the call",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "read_file",
+          "parameters": { "path": "src/app.ts" },
+          "shell": "rm -rf /"
+        }
+      },
+      {
+        "name": "extra parameter",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "read_file",
+          "parameters": { "path": "src/app.ts", "root": "/etc" }
+        }
+      },
+      {
+        "name": "missing parameter",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "read_file",
+          "parameters": {}
+        }
+      },
+      {
+        "name": "parameters of another action",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "read_file",
+          "parameters": { "query": "eval(", "path_prefix": null }
+        }
+      },
+      {
+        "name": "too many paths requested",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "list_paths",
+          "parameters": { "path_prefix": null, "max_results": 501 }
+        }
+      },
+      {
+        "name": "empty search",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "search_code",
+          "parameters": { "query": "", "path_prefix": null }
+        }
+      },
+      {
+        "name": "unknown code map kind",
+        "message": {
+          "type": "tool_call",
+          "id": "call-1",
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "query_code_map",
+          "parameters": { "kind": "source_text", "path_prefix": null }
+        }
+      },
+      {
+        "name": "number where text is expected",
+        "message": {
+          "type": "tool_call",
+          "id": 1,
+          "review_id": "0199f2c4-7a10-7c3e-9b1e-000000000001",
+          "action": "read_file",
+          "parameters": { "path": "src/app.ts" }
+        }
+      }
+    ]
+  },
+  "to_server": {
+    "valid": [
+      {
+        "name": "successful result",
+        "message": {
+          "type": "tool_result",
+          "id": "call-2",
+          "ok": true,
+          "result": { "content": "export const answer = 42\n" }
+        }
+      },
+      {
+        "name": "failed result",
+        "message": {
+          "type": "tool_result",
+          "id": "call-2",
+          "ok": false,
+          "error": { "code": "path_not_found" }
+        }
+      },
+      {
+        "name": "heartbeat",
+        "message": { "type": "heartbeat" }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown message type",
+        "message": { "type": "upload", "files": [] }
+      },
+      {
+        "name": "success with an error",
+        "message": {
+          "type": "tool_result",
+          "id": "call-2",
+          "ok": true,
+          "error": { "code": "path_not_found" }
+        }
+      },
+      {
+        "name": "failure with a result",
+        "message": {
+          "type": "tool_result",
+          "id": "call-2",
+          "ok": false,
+          "result": { "content": "x" }
+        }
+      },
+      {
+        "name": "free text instead of an error code",
+        "message": {
+          "type": "tool_result",
+          "id": "call-2",
+          "ok": false,
+          "error": { "code": "No such file: /Users/someone/secret.txt" }
+        }
+      },
+      {
+        "name": "extra field",
+        "message": {
+          "type": "tool_result",
+          "id": "call-2",
+          "ok": true,
+          "result": { "content": "x" },
+          "canonical_path": "/Users/someone/project"
+        }
+      }
+    ]
+  },
+  "results": {
+    "valid": [
+      {
+        "name": "paths",
+        "action": "list_paths",
+        "result": { "paths": ["src/app.ts"], "truncated": false, "skipped": 0 }
+      },
+      {
+        "name": "file text",
+        "action": "read_file",
+        "result": { "content": "" }
+      },
+      {
+        "name": "matches",
+        "action": "search_code",
+        "result": {
+          "matches": [{ "path": "src/app.ts", "line_number": 3, "line": "eval(input)" }],
+          "truncated": false,
+          "files_truncated": false,
+          "skipped_paths": 0,
+          "skipped_files": 1
+        }
+      },
+      {
+        "name": "code map entries",
+        "action": "query_code_map",
+        "result": {
+          "entries": [
+            { "kind": "function", "path": "src/app.ts", "line": 3, "name": "handler" },
+            { "kind": "file", "path": "src/app.ts", "line": 1, "name": null }
+          ],
+          "truncated": false
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "paths with an extra field",
+        "action": "list_paths",
+        "result": {
+          "paths": [],
+          "truncated": false,
+          "skipped": 0,
+          "root": "/Users/someone/project"
+        }
+      },
+      {
+        "name": "file text missing",
+        "action": "read_file",
+        "result": {}
+      },
+      {
+        "name": "line zero",
+        "action": "search_code",
+        "result": {
+          "matches": [{ "path": "src/app.ts", "line_number": 0, "line": "x" }],
+          "truncated": false,
+          "files_truncated": false,
+          "skipped_paths": 0,
+          "skipped_files": 0
+        }
+      },
+      {
+        "name": "code map entry carrying file text",
+        "action": "query_code_map",
+        "result": {
+          "entries": [
+            {
+              "kind": "function",
+              "path": "src/app.ts",
+              "line": 3,
+              "name": "handler",
+              "value": "function handler() {}"
+            }
+          ],
+          "truncated": false
+        }
+      }
+    ]
+  }
+}
