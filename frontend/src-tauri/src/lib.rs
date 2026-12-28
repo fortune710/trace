@@ -59,6 +59,12 @@ pub fn run() {
             sql: include_str!("../migrations/007_query_cache.sql"),
             kind: tauri_plugin_sql::MigrationKind::Up,
         },
+        tauri_plugin_sql::Migration {
+            version: 8,
+            description: "keep a map of each local folder's code",
+            sql: include_str!("../migrations/008_code_maps.sql"),
+            kind: tauri_plugin_sql::MigrationKind::Up,
+        },
     ];
 
     let mut context: tauri::Context = tauri::generate_context!();
