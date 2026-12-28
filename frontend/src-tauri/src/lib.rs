@@ -1,9 +1,13 @@
 mod desktop_http;
+mod device_identity;
+mod device_protocol;
+mod device_socket;
 mod folder_picker;
 mod granted_folders;
 mod local_database;
 mod notification_stream;
 mod private_file;
+mod review_files;
 mod session_cookies;
 mod telemetry;
 mod webdriver_automation;
@@ -65,13 +69,23 @@ pub fn run() {
             desktop_http::desktop_http_request,
             notification_stream::desktop_notifications_open,
             notification_stream::desktop_notifications_close,
+            device_identity::desktop_device_id,
+            device_socket::desktop_device_open,
+            device_socket::desktop_device_send,
+            device_socket::desktop_device_close,
+            review_files::desktop_snapshot_list_paths,
+            review_files::desktop_snapshot_read_file,
+            review_files::desktop_snapshot_source_paths,
+            review_files::desktop_snapshot_search,
+            review_files::desktop_snapshot_delete,
+            review_files::desktop_snapshot_prune,
             folder_picker::pick_local_folder,
             folder_picker::reconnect_local_folder,
             folder_picker::has_local_folder_access,
             folder_picker::forget_local_folder,
             folder_picker::validate_local_folder,
             folder_picker::capture_local_source_snapshot,
-            folder_picker::create_local_review_snapshot,
+            folder_picker::create_local_review_copy,
             folder_picker::apply_local_remediation,
             folder_picker::restore_local_remediation,
             telemetry::desktop_telemetry_platform,
@@ -100,6 +114,7 @@ pub fn run() {
             private_file::hide_from_page(app, &cookies)?;
             private_file::hide_from_page(app, &granted)?;
             app.manage(desktop_http::DesktopHttp::open(cookies)?);
+            app.manage(device_socket::DeviceSocket::default());
             let folders = granted_folders::GrantedFolders::load(granted);
             granted_folders::restore(app, &folders);
             app.manage(folders);
