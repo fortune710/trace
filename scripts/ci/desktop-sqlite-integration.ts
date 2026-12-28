@@ -5,6 +5,8 @@ import path from "node:path"
 
 import { Database } from "bun:sqlite"
 
+import { CodeMapDatabase, MAX_STORED_MAPS } from "../../frontend/src/lib/code-map/database"
+import { ReviewCopyDatabase } from "../../frontend/src/lib/device-tools/review-copies"
 import { QueryCacheDatabase } from "../../frontend/src/lib/query-cache-database"
 import {
   CACHE_MAX_AGE_MS,
@@ -76,6 +78,133 @@ async function checkQueryCache() {
   })
 }
 
+async function checkCodeMaps() {
+  let now = new Date("2026-01-01T00:00:00.000Z")
+  const maps = new CodeMapDatabase(
+    Promise.resolve({
+      execute: async (query: string, values: unknown[] = []) => ({
+        rowsAffected: database.query(query).run(...(values as string[])).changes,
+      }),
+      select: async <T>(query: string, values: unknown[] = []) =>
+        database.query(query).all(...(values as string[])) as T[],
+      transaction: async (statements) => {
+        database.transaction(() => {
+          for (const statement of statements) {
+            database.query(statement.query).run(...(statement.values as string[]))
+          }
+        })()
+      },
+    }),
+    () => now,
+  )
+  const fact = (kind: "file" | "function", path: string, line = 1, name: string | null = null) =>
+    ({ kind, path, line, name })
+  const everything = { kind: null, path_prefix: null }
+
+  assert.equal(await maps.has("account-a", "digest-1"), false)
+  await maps.save("account-a", "digest-1", [
+    fact("function", "src/b.ts", 9, "later"),
+    fact("function", "src/b.ts", 2, "x".repeat(900)),
+    fact("file", "src/b.ts"),
+    fact("file", "src-old/a.ts"),
+  ])
+  assert.equal(await maps.has("account-a", "digest-1"), true)
+  assert.equal(await maps.has("account-b", "digest-1"), false)
+  assert.deepEqual(await maps.query("account-b", "digest-1", everything), {
+    entries: [],
+    truncated: false,
+  })
+
+  const functions = await maps.query("account-a", "digest-1", {
+    kind: "function",
+    path_prefix: "src",
+  })
+  assert.deepEqual(
+    functions.entries.map((entry) => [entry.path, entry.line, entry.name?.length]),
+    [["src/b.ts", 2, 500], ["src/b.ts", 9, 5]],
+  )
+  const oneFile = await maps.query("account-a", "digest-1", {
+    kind: "file",
+    path_prefix: "src-old/a.ts",
+  })
+  assert.deepEqual(oneFile.entries, [fact("file", "src-old/a.ts")])
+
+  // Saving again replaces the map, and a large one is cut at the reply limit.
+  await maps.save(
+    "account-a",
+    "digest-1",
+    Array.from({ length: 1_000 }, (_, index) => fact("file", `f${String(index).padStart(4, "0")}.ts`)),
+  )
+  const cut = await maps.query("account-a", "digest-1", everything)
+  assert.equal(cut.entries.length, 200)
+  assert.equal(cut.truncated, true)
+  assert.equal(cut.entries[0].path, "f0000.ts")
+
+  // Only the latest maps are kept.
+  for (let index = 2; index <= MAX_STORED_MAPS + 1; index += 1) {
+    now = new Date(now.getTime() + 1_000)
+    await maps.save("account-a", `digest-${index}`, [fact("file", "a.ts")])
+  }
+  assert.equal(await maps.has("account-a", "digest-1"), false)
+  assert.equal(await maps.has("account-a", "digest-2"), true)
+  const left = database
+    .query("SELECT COUNT(*) AS count FROM code_map_entries WHERE digest = 'digest-1'")
+    .get() as { count: number }
+  assert.equal(left.count, 0)
+}
+
+async function checkReviewCopies() {
+  let now = new Date("2026-01-01T00:00:00.000Z")
+  const copies = new ReviewCopyDatabase(
+    Promise.resolve({
+      execute: async (query: string, values: unknown[] = []) => ({
+        rowsAffected: database.query(query).run(...(values as string[])).changes,
+      }),
+      select: async <T>(query: string, values: unknown[] = []) =>
+        database.query(query).all(...(values as string[])) as T[],
+      transaction: async () => {
+        throw new Error("review copies do not use transactions")
+      },
+    }),
+    () => now,
+  )
+  const copy = (reviewId: string, snapshotId: string) => ({
+    reviewId,
+    projectId: "project-1",
+    snapshotId,
+    digest: "digest",
+  })
+  const first = { reviewId: "review-1", snapshotId: "snapshot-1", digest: "digest" }
+
+  await copies.add("account-a", copy("review-1", "snapshot-1"))
+  await copies.add("account-b", copy("review-2", "snapshot-2"))
+  assert.deepEqual(await copies.find("account-a", "review-1"), first)
+  assert.equal(await copies.find("account-b", "review-1"), null)
+  assert.deepEqual(await copies.unfinished("account-a"), [first])
+  assert.deepEqual((await copies.activeSnapshotIds()).sort(), [
+    "snapshot-1",
+    "snapshot-2",
+  ])
+
+  // Starting the same review again moves it to the new copy.
+  await copies.add("account-a", copy("review-1", "snapshot-3"))
+  assert.equal(
+    (await copies.find("account-a", "review-1"))?.snapshotId,
+    "snapshot-3",
+  )
+
+  await copies.finish("account-b", "review-1", "failed")
+  assert.equal((await copies.unfinished("account-a")).length, 1)
+  await copies.finish("account-a", "review-1", "completed")
+  assert.equal(await copies.find("account-a", "review-1"), null)
+  assert.deepEqual(await copies.activeSnapshotIds(), ["snapshot-2"])
+
+  // A copy nobody closed stops counting after a week.
+  now = new Date("2026-01-09T00:00:00.000Z")
+  assert.equal(await copies.find("account-b", "review-2"), null)
+  assert.deepEqual(await copies.activeSnapshotIds(), [])
+}
+
 try {
   const migrationFiles = [
     "../../frontend/src-tauri/migrations/001_desktop_projects.sql",
@@ -85,6 +214,7 @@ try {
     "../../frontend/src-tauri/migrations/005_local_desktop_telemetry.sql",
     "../../frontend/src-tauri/migrations/006_desktop_telemetry_retention.sql",
     "../../frontend/src-tauri/migrations/007_query_cache.sql",
+    "../../frontend/src-tauri/migrations/008_code_maps.sql",
   ]
 
   for (const migrationFile of migrationFiles) {
@@ -232,6 +362,8 @@ try {
   assert.equal(count("desktop_projects", "account-a"), 2)
 
   await checkQueryCache()
+  await checkReviewCopies()
+  await checkCodeMaps()
   console.log("desktop SQLite integration checks passed")
 } finally {
   database.close()
