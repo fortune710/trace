@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import base64
 import hashlib
 import json
-import logging
 import re
 from collections.abc import Callable, Sequence
 from enum import Enum
@@ -19,7 +17,6 @@ from agents.catalog import supports_model
 from agents.models import Agent
 from artifacts.models import LocalFileBackup
 from audit.outbox import AuditRecorder
-from auth.credentials import CredentialCipher, VaultTransitCredentialCipher
 from auth.errors import (
     AuthorizationDenied,
     PromptRenderFailed,
@@ -36,9 +33,7 @@ from findings.models import Finding, FindingStatus
 from projects.models import Project, ProjectCategory
 from remediations.models import Remediation, RemediationStatus
 from remediations.prompt_template import render_remediation_prompt
-from repository_intelligence import models as intelligence_models
-from repository_intelligence.local_snapshot import decode_snapshot_entries
-from repository_intelligence.service import ensure_pending, persist_analysis
+from repository_intelligence.service import ensure_pending
 from reviews.models import (
     Review,
     ReviewAgent,
@@ -48,8 +43,6 @@ from reviews.models import (
     ReviewDispatchStatus,
     ReviewStatus,
 )
-
-logger = logging.getLogger(__name__)
 
 
 class InvalidIdempotencyKey(ValueError):
@@ -802,6 +795,8 @@ def _review_response(
             "captured_at": review["source_captured_at"],
         },
         "status": review["status"],
+        "waiting_for_device": review["status"] == ReviewStatus.QUEUED
+        and review["device_wait_since"] is not None,
         "started_at": review["started_at"],
         "completed_at": review["completed_at"],
         "created_at": review["created_at"],
@@ -854,6 +849,7 @@ def _review_request_digest(
     project_id: UUID,
     agent_ids: Sequence[UUID],
     local_source_snapshot: object = None,
+    device_id: UUID | None = None,
 ) -> bytes:
     """Hash the semantic request shape so selected-agent order does not matter."""
 
@@ -862,6 +858,8 @@ def _review_request_digest(
             "agent_ids": sorted(str(agent_id) for agent_id in agent_ids),
             "local_source_snapshot": local_source_snapshot,
             "project_id": str(project_id),
+            # Left out when absent, so earlier requests keep their digest.
+            **({"device_id": str(device_id)} if device_id else {}),
         },
         separators=(",", ":"),
         sort_keys=True,
@@ -961,11 +959,9 @@ class ReviewService:
         self,
         engine: Engine,
         repository_service: Any | None = None,
-        snapshot_cipher: CredentialCipher | VaultTransitCredentialCipher | None = None,
     ) -> None:
         self._engine = engine
         self._repository_service = repository_service
-        self._snapshot_cipher = snapshot_cipher
 
     def create(
         self,
@@ -982,6 +978,7 @@ class ReviewService:
             project_id=values["project_id"],
             agent_ids=agent_ids,
             local_source_snapshot=values.get("local_source_snapshot"),
+            device_id=values.get("device_id"),
         )
         try:
             with principal_transaction(self._engine, owner_id) as connection:
@@ -1022,30 +1019,11 @@ class ReviewService:
                     ) = _resolve_local_review_snapshot(
                         project, values.get("local_source_snapshot")
                     )
-                    upload = values.get("local_source_upload")
-                    if upload is not None:
-                        if upload.get("digest") != source_revision:
-                            raise ResourceConflict("snapshot_digest_mismatch")
-                        try:
-                            local_files = decode_snapshot_entries(
-                                upload["entries"], source_revision
-                            )
-                        except (ValueError, KeyError, TypeError) as error:
-                            logger.warning(
-                                "review_snapshot_upload_rejected",
-                                extra={
-                                    "review": {
-                                        "reason": str(error)
-                                        if isinstance(error, ValueError)
-                                        else "snapshot_entry_invalid",
-                                        "project_id": str(values["project_id"]),
-                                    }
-                                },
-                            )
-                            raise ResourceConflict("snapshot_upload_invalid") from error
-                    else:
-                        local_files = None
+                    device_id = values.get("device_id")
+                    if device_id is None:
+                        raise ResourceConflict("device_id_required")
                 else:
+                    device_id = None
                     if values.get("local_source_snapshot") is not None:
                         raise ResourceConflict("github_source_snapshot_forbidden")
                     (
@@ -1073,14 +1051,19 @@ class ReviewService:
                         raise ResourceConflict("agent_disabled")
                     agents.append(agent)
                 review_id = uuid7()
-                intelligence_snapshot_id = ensure_pending(
-                    connection,
-                    owner_id=owner_id,
-                    project_id=project.id,
-                    source_kind=source_kind,
-                    source_identifier=source_identifier,
-                    revision=source_revision,
-                    integrity_algorithm=integrity_algorithm,
+                # A local folder is mapped on its own computer, not scanned here.
+                intelligence_snapshot_id = (
+                    ensure_pending(
+                        connection,
+                        owner_id=owner_id,
+                        project_id=project.id,
+                        source_kind=source_kind,
+                        source_identifier=source_identifier,
+                        revision=source_revision,
+                        integrity_algorithm=integrity_algorithm,
+                    )
+                    if source_kind is RepositorySource.GITHUB
+                    else None
                 )
                 connection.execute(
                     sa.insert(Review).values(
@@ -1092,49 +1075,13 @@ class ReviewService:
                         source_identifier=source_identifier,
                         integrity_algorithm=integrity_algorithm,
                         intelligence_snapshot_id=intelligence_snapshot_id,
+                        device_id=device_id,
                         status=ReviewStatus.QUEUED,
                         idempotency_id=uuid7(),
                         idempotency_key_digest=key_digest,
                         request_digest=request_digest,
                     )
                 )
-                if project.source is RepositorySource.LOCAL and local_files is not None:
-                    if self._snapshot_cipher is None:
-                        raise ResourceUnavailable()
-                    encrypted = self._snapshot_cipher.encrypt_json(
-                        {
-                            "files": {
-                                path: base64.b64encode(data).decode("ascii")
-                                for path, data in local_files.items()
-                            }
-                        },
-                        credential_id=review_id,
-                        owner_id=owner_id,
-                        provider="local",
-                        credential_kind="review_snapshot",
-                    )
-                    connection.execute(
-                        sa.insert(intelligence_models.local_source).values(
-                            review_id=review_id,
-                            owner_id=owner_id,
-                            source_revision=source_revision,
-                            ciphertext=encrypted.ciphertext,
-                            nonce=encrypted.nonce,
-                            key_version=encrypted.key_version,
-                            encryption_provider=encrypted.encryption_provider,
-                            key_reference=encrypted.key_reference,
-                        )
-                    )
-                    persist_analysis(
-                        connection,
-                        owner_id=owner_id,
-                        snapshot_id=intelligence_snapshot_id,
-                        source_kind="local",
-                        source_identifier=source_identifier,
-                        revision=source_revision,
-                        files=local_files,
-                        manifest_digest=source_revision,
-                    )
                 assignments = [
                     {
                         "id": uuid7(),

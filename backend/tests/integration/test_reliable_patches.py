@@ -485,24 +485,6 @@ def test_legacy_patch_maintenance_command_validates_before_encrypting(
     )
 
 
-@pytest.fixture
-def worker_engine():
-    """The review execution worker connects as trace_internal, not trace_app."""
-    import os
-
-    url = os.environ.get("INTERNAL_DATABASE_URL")
-    if not url:
-        pytest.skip("The isolated internal database role is not configured")
-    engine = sa.create_engine(url, pool_pre_ping=True)
-    with engine.connect() as connection:
-        role = connection.execute(sa.text("SELECT current_user")).scalar_one()
-    if role != "trace_internal":
-        engine.dispose()
-        pytest.skip("The isolated internal database role is not configured")
-    yield engine
-    engine.dispose()
-
-
 def test_worker_role_can_stage_replay_and_store_remediations(
     account_pair,
     local_project_factory,

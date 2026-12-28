@@ -128,6 +128,24 @@ def integration_engine(integration_database_url: str):
     engine.dispose()
 
 
+@pytest.fixture
+def worker_engine():
+    """The review execution worker connects as trace_internal, not trace_app."""
+    import os
+
+    url = os.environ.get("INTERNAL_DATABASE_URL")
+    if not url:
+        pytest.skip("The isolated internal database role is not configured")
+    engine = sa.create_engine(url, pool_pre_ping=True)
+    with engine.connect() as connection:
+        role = connection.execute(sa.text("SELECT current_user")).scalar_one()
+    if role != "trace_internal":
+        engine.dispose()
+        pytest.skip("The isolated internal database role is not configured")
+    yield engine
+    engine.dispose()
+
+
 @pytest.fixture(scope="session")
 def integration_settings() -> AuthSettings:
     return AuthSettings(
@@ -338,6 +356,7 @@ def review_factory():
             json={
                 "project_id": str(project["id"]),
                 "agent_ids": [str(agent_id) for agent_id in agent_ids],
+                "device_id": "00000000-0000-4000-8000-00000000000d",
                 "local_source_snapshot": {
                     "source_id": project["_local_source_id"],
                     "integrity_algorithm": "sha256-directory-manifest-v1",

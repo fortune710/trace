@@ -17,12 +17,15 @@ from uuid import UUID
 
 from langchain.tools import ToolRuntime
 from langchain_core.tools import ToolException, tool
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from pydantic import BaseModel, Field, SecretStr
 from tavily import TavilyClient  # type: ignore[import-untyped]
 
 from agents.execution.redaction import redact_text
 from agents.execution.source import SourceReader, SourceRegistry, source_lines
 from auth.errors import RepositoryNotFound
+from device_bridge.protocol import CodeMapKind
+from device_bridge.source import DeviceSourceReader
 from external_repositories.service import (
     GitHubRequestLogContext,
     ReviewSourceFileError,
@@ -52,7 +55,8 @@ FINDING_PLAIN_LANGUAGE_INSTRUCTIONS = (
     "Write every finding field (title, explanation, evidence, recommendation, "
     "and prompt_text) for the owner of this product, not for the developers of "
     "this review system. Never write the names of your own tools (list_paths, "
-    "read_file, search_code, web_search), the names of their result fields "
+    "read_file, search_code, query_code_map, web_search), the names of their "
+    "result fields "
     "(such as files_truncated or skipped_files), or which tool you called. "
     "Describe the source itself instead. "
     'Write "the file `app/error.tsx`" and not "read_file output"; write '
@@ -123,6 +127,25 @@ class SearchCodeInput(BaseModel):
             "Optional repository-relative directory to search. Use null for the "
             "repository root. Do not use '.', './', '..', an absolute path, or "
             "a path outside the repository."
+        ),
+    )
+
+
+class QueryCodeMapInput(BaseModel):
+    """Arguments the model may supply to ``query_code_map``."""
+
+    source: ReviewSource = Field(
+        description="The review target's source kind. It must match the target source."
+    )
+    kind: CodeMapKind | None = Field(
+        default=None,
+        description="What to look for. Use null for every kind of entry.",
+    )
+    path_prefix: str | None = Field(
+        default=None,
+        description=(
+            "Optional repository-relative file or directory. Use null for the "
+            "whole repository."
         ),
     )
 
@@ -293,6 +316,15 @@ class ToolExecutionContext:
     tavily_api_key: SecretStr | None = None
     read_paths: set[str] = field(default_factory=set, repr=False)
     source_registry: SourceRegistry = field(default_factory=SourceRegistry, repr=False)
+    # Set for local reviews, whose files are on the user's computer.
+    device: DeviceSourceReader | None = field(default=None, repr=False)
+    # Where a local review's progress is kept, so that it can carry on later.
+    saver: BaseCheckpointSaver | None = field(default=None, repr=False)
+
+    def device_reader(self) -> DeviceSourceReader:
+        if self.device is None:
+            raise ToolException("source_execution_unsupported")
+        return self.device
 
     def source_scope(self) -> tuple[str, ...]:
         return (
@@ -444,8 +476,13 @@ def list_paths(
     )
     _validate_source(source=source, runtime=runtime)
     bounded_max_results = min(max(max_results, 1), _MAX_PATH_RESULTS)
-    if source in {"github", "local"}:
-        try:
+    arguments = {
+        "source": source,
+        "path_prefix": path_prefix,
+        "max_results": max_results,
+    }
+    try:
+        if source == "github":
             paths, truncated, skipped_paths = (
                 context.github_repository_access().list_paths(
                     path_prefix=path_prefix,
@@ -453,42 +490,42 @@ def list_paths(
                     log_context=context.github_log_context(),
                 )
             )
-        except Exception as error:
-            _log_tool_call(
-                "repository_tool_failed",
-                context=context,
-                tool_name="list_paths",
-                arguments={
-                    "source": source,
-                    "path_prefix": path_prefix,
-                    "max_results": max_results,
-                },
-                error=error,
-            )
-            raise
+        elif source == "local":
+            try:
+                paths, truncated, skipped_paths = context.device_reader().list_paths(
+                    path_prefix=path_prefix,
+                    max_results=bounded_max_results,
+                    log_context=context.github_log_context(),
+                )
+            except ReviewSourceFileError as error:
+                raise ToolException(error.code) from error
+        else:
+            raise ToolException("source_execution_unsupported")
+    except Exception as error:
         _log_tool_call(
-            "repository_tool_completed",
+            "repository_tool_failed",
             context=context,
             tool_name="list_paths",
-            arguments={
-                "source": source,
-                "path_prefix": path_prefix,
-                "max_results": max_results,
-            },
-            result={
-                "path_count": len(paths),
-                "skipped_paths": skipped_paths,
-                "truncated": truncated,
-            },
+            arguments=arguments,
+            error=error,
         )
-        return {
-            "paths": paths,
-            "truncated": truncated,
+        raise
+    _log_tool_call(
+        "repository_tool_completed",
+        context=context,
+        tool_name="list_paths",
+        arguments=arguments,
+        result={
+            "path_count": len(paths),
             "skipped_paths": skipped_paths,
-        }
-    if source == "local":
-        pass
-    raise ToolException("source_execution_unsupported")
+            "truncated": truncated,
+        },
+    )
+    return {
+        "paths": paths,
+        "truncated": truncated,
+        "skipped_paths": skipped_paths,
+    }
 
 
 @tool(args_schema=ReadFileInput)
@@ -509,58 +546,68 @@ def read_file(
         arguments={"source": source, "path": path},
     )
     _validate_source(source=source, runtime=runtime)
-    if source in {"github", "local"}:
-        try:
+    try:
+        if source == "github":
             content = context.github_repository_access().read_file(
                 path=path,
                 log_context=context.github_log_context(),
             )
-        except ReviewSourceFileError as error:
-            _log_tool_call(
-                "repository_tool_failed",
-                context=context,
-                tool_name="read_file",
-                arguments={"source": source, "path": path},
-                error=error,
+        elif source == "local":
+            # Cached for the review, so the desktop is asked once per file.
+            content = context.source_reader().read_file(
+                path=path,
+                log_context=context.github_log_context(),
             )
-            raise ToolException(error.code) from error
-        except Exception as error:
-            _log_tool_call(
-                "repository_tool_failed",
-                context=context,
-                tool_name="read_file",
-                arguments={"source": source, "path": path},
-                error=error,
-            )
-            raise
+        else:
+            raise ToolException("source_execution_unsupported")
+    except ReviewSourceFileError as error:
         _log_tool_call(
-            "repository_tool_completed",
+            "repository_tool_failed",
             context=context,
             tool_name="read_file",
             arguments={"source": source, "path": path},
-            result={"content_bytes": len(content.encode("utf-8"))},
+            error=error,
         )
-        context.read_paths.add(path)
-        reference = context.register_source(path=path, content=content)
-        lines = source_lines(content)
-        return {
-            "path": path,
-            "content": content,
-            "source_ref": reference,
-            "line_count": len(lines),
-            "numbered_content": "".join(
-                f"{index}: {line}" + ("\n" if not line.endswith("\n") else "")
-                for index, line in enumerate(lines, 1)
-            ),
-            "line_endings": {
-                "crlf": content.count("\r\n"),
-                "lf": content.count("\n") - content.count("\r\n"),
-                "terminal_newline": content.endswith("\n"),
-            },
-        }
-    if source == "local":
-        pass
-    raise ToolException("source_execution_unsupported")
+        raise ToolException(error.code) from error
+    except Exception as error:
+        _log_tool_call(
+            "repository_tool_failed",
+            context=context,
+            tool_name="read_file",
+            arguments={"source": source, "path": path},
+            error=error,
+        )
+        raise
+    _log_tool_call(
+        "repository_tool_completed",
+        context=context,
+        tool_name="read_file",
+        arguments={"source": source, "path": path},
+        result={"content_bytes": len(content.encode("utf-8"))},
+    )
+    context.read_paths.add(path)
+    reference = context.register_source(path=path, content=content)
+    return read_file_result(path, content, reference)
+
+
+def read_file_result(path: str, content: str, reference: str) -> dict[str, object]:
+    """What ``read_file`` tells the model about one file."""
+    lines = source_lines(content)
+    return {
+        "path": path,
+        "content": content,
+        "source_ref": reference,
+        "line_count": len(lines),
+        "numbered_content": "".join(
+            f"{index}: {line}" + ("\n" if not line.endswith("\n") else "")
+            for index, line in enumerate(lines, 1)
+        ),
+        "line_endings": {
+            "crlf": content.count("\r\n"),
+            "lf": content.count("\n") - content.count("\r\n"),
+            "terminal_newline": content.endswith("\n"),
+        },
+    }
 
 
 @tool(args_schema=SearchCodeInput)
@@ -577,21 +624,59 @@ def search_code(
     GitHub code-search endpoint, which cannot guarantee an immutable revision.
     """
     context = _review_context(runtime)
+
+    def logged_arguments() -> dict[str, object]:
+        # A local review's query can quote the user's own code, so only its
+        # length is logged.
+        if context.source_kind == "local":
+            return {
+                "source": source,
+                "query_characters": len(query),
+                "path_prefix": path_prefix,
+            }
+        return {"source": source, "query": query, "path_prefix": path_prefix}
+
     _log_tool_call(
         "repository_tool_started",
         context=context,
         tool_name="search_code",
-        arguments={
-            "source": source,
-            "query": query,
-            "path_prefix": path_prefix,
-        },
+        arguments=logged_arguments(),
     )
     _validate_source(source=source, runtime=runtime)
     normalized_query = query.strip()
     if not normalized_query:
         raise ValueError("search_query_required")
-    if source in {"github", "local"}:
+    if source == "local":
+        try:
+            found = context.device_reader().search(
+                query=normalized_query, path_prefix=path_prefix
+            )
+        except Exception as error:
+            _log_tool_call(
+                "repository_tool_failed",
+                context=context,
+                tool_name="search_code",
+                arguments=logged_arguments(),
+                error=error,
+            )
+            if isinstance(error, ReviewSourceFileError):
+                raise ToolException(error.code) from error
+            raise
+        _log_tool_call(
+            "repository_tool_completed",
+            context=context,
+            tool_name="search_code",
+            arguments=logged_arguments(),
+            result={
+                "match_count": len(found["matches"]),
+                "truncated": found["truncated"],
+                "files_truncated": found["files_truncated"],
+                "skipped_paths": found["skipped_paths"],
+                "skipped_files": found["skipped_files"],
+            },
+        )
+        return found
+    if source == "github":
         try:
             paths, truncated, skipped_paths = (
                 context.github_repository_access().list_paths(
@@ -630,11 +715,7 @@ def search_code(
                             "repository_tool_completed",
                             context=context,
                             tool_name="search_code",
-                            arguments={
-                                "source": source,
-                                "query": query,
-                                "path_prefix": path_prefix,
-                            },
+                            arguments=logged_arguments(),
                             result={
                                 "match_count": len(matches),
                                 "truncated": True,
@@ -649,11 +730,7 @@ def search_code(
                 "repository_tool_failed",
                 context=context,
                 tool_name="search_code",
-                arguments={
-                    "source": source,
-                    "query": query,
-                    "path_prefix": path_prefix,
-                },
+                arguments=logged_arguments(),
                 error=error,
             )
             raise
@@ -668,11 +745,7 @@ def search_code(
             "repository_tool_completed",
             context=context,
             tool_name="search_code",
-            arguments={
-                "source": source,
-                "query": query,
-                "path_prefix": path_prefix,
-            },
+            arguments=logged_arguments(),
             result={
                 "match_count": len(matches),
                 "truncated": False,
@@ -682,8 +755,6 @@ def search_code(
             },
         )
         return result
-    if source == "local":
-        pass
     raise ToolException("source_execution_unsupported")
 
 
@@ -711,12 +782,13 @@ def validate_diff_for_review(
         return result
     if not _is_safe_patch(diff):
         return {"valid": False, "level": "safety", "reason": "unsafe_patch"}
-    if source not in {"github", "local"}:
+    if source == "github":
+        reader = context.github_repository_access()
+    elif source == "local":
+        reader = context.source_reader()
+    else:
         raise ToolException("source_execution_unsupported")
-    if not context.github_repository_access().validate_diff(
-        diff=diff,
-        log_context=context.github_log_context(),
-    ):
+    if not reader.validate_diff(diff=diff, log_context=context.github_log_context()):
         return {"valid": False, "level": "apply", "reason": "does_not_apply"}
     return {"valid": True, "levels": ["structure", "safety", "apply"]}
 
@@ -844,12 +916,67 @@ def validate_diff(
     return result
 
 
+@tool(args_schema=QueryCodeMapInput)
+def query_code_map(
+    source: ReviewSource,
+    runtime: ToolRuntime,
+    kind: CodeMapKind | None = None,
+    path_prefix: str | None = None,
+) -> dict[str, object]:
+    """Look up a syntax-tree map of a local review target.
+
+    Returns the file and line of routes, functions, imports, outbound requests,
+    third-party integrations, policy pages and dynamic code execution. Entries
+    are pointers to guide reading, not findings: read the file before relying on
+    one.
+    """
+    context = _review_context(runtime)
+    arguments = {"source": source, "kind": kind, "path_prefix": path_prefix}
+    _log_tool_call(
+        "repository_tool_started",
+        context=context,
+        tool_name="query_code_map",
+        arguments=arguments,
+    )
+    _validate_source(source=source, runtime=runtime)
+    try:
+        if source != "local":
+            raise ToolException("source_execution_unsupported")
+        found = context.device_reader().query_code_map(
+            kind=kind, path_prefix=path_prefix
+        )
+    except Exception as error:
+        _log_tool_call(
+            "repository_tool_failed",
+            context=context,
+            tool_name="query_code_map",
+            arguments=arguments,
+            error=error,
+        )
+        if isinstance(error, ReviewSourceFileError):
+            raise ToolException(error.code) from error
+        raise
+    _log_tool_call(
+        "repository_tool_completed",
+        context=context,
+        tool_name="query_code_map",
+        arguments=arguments,
+        result={
+            "entry_count": len(found["entries"]),
+            "truncated": found["truncated"],
+        },
+    )
+    return found
+
+
 REPOSITORY_REVIEW_TOOLS = (
     list_paths,
     read_file,
     search_code,
     web_search,
 )
+# Offered only when the target is a folder on the user's computer.
+LOCAL_ONLY_TOOLS = (query_code_map,)
 
-for _repository_tool in REPOSITORY_REVIEW_TOOLS:
+for _repository_tool in (*REPOSITORY_REVIEW_TOOLS, *LOCAL_ONLY_TOOLS):
     _repository_tool.handle_tool_error = True

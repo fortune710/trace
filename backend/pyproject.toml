@@ -35,6 +35,7 @@ dependencies = [
     "posthog>=7",
     "opentelemetry-sdk>=1.40",
     "opentelemetry-exporter-otlp-proto-http>=1.40",
+    "langgraph-checkpoint-postgres>=3.3.0",
 ]
 
 [dependency-groups]

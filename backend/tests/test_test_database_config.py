@@ -55,29 +55,21 @@ def test_production_vault_workers_start_through_their_token_loading_scripts() ->
         assert (ROOT_DIRECTORY / "backend" / command[0]).is_file(), name
 
 
-def test_nginx_admits_the_largest_valid_local_source_upload() -> None:
+def _nginx_location(https: str, path: str) -> str | None:
     import re
 
-    from resources.schemas import LocalSourceUpload
+    block = re.search(
+        rf"location = {re.escape(path)} \{{(?P<body>[^}}]*)\}}", https, re.DOTALL
+    )
+    return block["body"] if block else None
+
+
+def test_nginx_takes_no_source_uploads() -> None:
+    import re
 
     https = (ROOT_DIRECTORY / "config/nginx/https.conf").read_text()
-    block = re.search(
-        r"location = /api/v1/reviews \{(?P<body>[^}]*)\}", https, re.DOTALL
-    )
-    assert block is not None
-    limit = re.search(r"client_max_body_size (\d+)m;", block["body"])
-    assert limit is not None
-
-    entries = LocalSourceUpload.model_fields["entries"]
-    max_entries = next(
-        item.max_length for item in entries.metadata if hasattr(item, "max_length")
-    )
-    # The base64 budget enforced by the schema, then per entry a 1,024 character
-    # path (up to 4 bytes each in UTF-8) plus roughly 200 bytes of JSON structure.
-    base64_budget = 6_800_000
-    worst_case = base64_budget + max_entries * (1_024 * 4 + 200)
-
-    assert int(limit[1]) * 1024 * 1024 >= worst_case
+    # A local review sends only a fingerprint, so the default limit is enough.
+    assert _nginx_location(https, "/api/v1/reviews") is None
     # Avatar uploads get a small explicit cap that still fits the backend's own.
     from agents.avatar import MAX_AVATAR_BYTES
 
@@ -91,7 +83,22 @@ def test_nginx_admits_the_largest_valid_local_source_upload() -> None:
     assert avatar_limit is not None
     assert int(avatar_limit[1]) * 1024 >= MAX_AVATAR_BYTES + 4 * 1024
     # Every other backend route keeps NGINX's default request body limit.
-    assert https.count("client_max_body_size") == 2
+    assert https.count("client_max_body_size") == 1
+
+
+def test_nginx_upgrades_the_device_websocket() -> None:
+    from device_bridge.routes import DEVICE_PATH
+
+    https = (ROOT_DIRECTORY / "config/nginx/https.conf").read_text()
+    block = _nginx_location(https, DEVICE_PATH)
+
+    assert block is not None
+    assert "include /etc/nginx/trace/backend-proxy.conf;" in block
+    assert "proxy_http_version 1.1;" in block
+    assert "proxy_set_header Upgrade $http_upgrade;" in block
+    assert 'proxy_set_header Connection "upgrade";' in block
+    # Repeating a directive of the included file would stop NGINX from starting.
+    assert "proxy_read_timeout" not in block
 
 
 def test_the_workers_that_reach_a_desktop_are_given_redis() -> None:
