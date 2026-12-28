@@ -366,6 +366,8 @@ async function run() {
       "cache-after-restart",
       testResultsDirectory,
       async (driver) => {
+        // Navigating while the app is still starting loses to its own redirect.
+        await driver.waitForText("css selector", "body", "Projects")
         await driver.navigate("http://tauri.localhost/agents")
         await driver.waitForText("css selector", "body", "Desktop reviewer")
 
